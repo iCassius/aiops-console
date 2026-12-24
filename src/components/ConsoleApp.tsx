@@ -11,6 +11,7 @@ import type {
   OpsActionCard,
   OpsActionRequest,
 } from "@/types/cluster";
+import type { WorkspaceState } from "@/types/workspace";
 import {
   appendChatMessage,
   executeOpsAction,
@@ -20,6 +21,14 @@ import {
   triggerChaosScenario,
 } from "@/lib/client-cluster-engine";
 import { generateBrowserCopilotReply } from "@/lib/client-llm";
+import {
+  createProjectFromPrompt,
+  createSeedWorkspace,
+  iterateProject,
+  loadWorkspaceState,
+  restoreProjectVersion,
+  saveWorkspaceState,
+} from "@/lib/workspace-store";
 import TopBar from "./TopBar";
 import KpiStrip from "./KpiStrip";
 import MetricsCharts from "./MetricsCharts";
@@ -28,12 +37,14 @@ import DeploymentsPanel from "./DeploymentsPanel";
 import AlertsPanel from "./AlertsPanel";
 import AuditPanel from "./AuditPanel";
 import CopilotSidebar from "./CopilotSidebar";
+import AppStudioPane from "./AppStudioPane";
 import SettingsModal from "./SettingsModal";
 
 type ActiveTab = "overview" | "alerts" | "audit";
 
 export default function ConsoleApp() {
   const [state, setState] = useState<ClusterState | null>(null);
+  const [workspace, setWorkspace] = useState<WorkspaceState | null>(null);
   const [liveEnabled, setLiveEnabled] = useState(true);
   const [activeTab, setActiveTab] = useState<ActiveTab>("overview");
   const [copilotMode, setCopilotMode] = useState<CopilotMode>("confirm");
@@ -59,6 +70,7 @@ export default function ConsoleApp() {
       // ignore
     }
     setState(loadClusterState());
+    setWorkspace(loadWorkspaceState());
   }, []);
 
   useEffect(() => {
@@ -68,6 +80,15 @@ export default function ConsoleApp() {
     }, 3000);
     return () => clearInterval(timer);
   }, [liveEnabled]);
+
+  const updateWorkspace = (updater: (prev: WorkspaceState) => WorkspaceState) => {
+    setWorkspace((prev) => {
+      if (!prev) return prev;
+      const next = updater(prev);
+      saveWorkspaceState(next);
+      return next;
+    });
+  };
 
   const handleSaveLlm = (cfg: LlmOverrideConfig) => {
     setLlmConfig(cfg);
@@ -136,7 +157,6 @@ export default function ConsoleApp() {
 
     let nextState = withAssistant.state;
 
-    // 自动模式仅自动执行 LOW / MEDIUM 风险动作
     if (copilotMode === "auto" && reply.actions.length > 0) {
       for (const act of reply.actions) {
         if (act.risk === "HIGH") continue;
@@ -166,7 +186,7 @@ export default function ConsoleApp() {
     });
   };
 
-  if (!state) {
+  if (!state || !workspace) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#0b0e14] text-slate-500 gap-2 text-xs">
         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -193,9 +213,17 @@ export default function ConsoleApp() {
     : "fallback";
   const llmModel = llmConfig.model || "gpt-4o-mini";
 
+  const activeProject =
+    workspace.projects.find((p) => p.id === workspace.activeProjectId) ||
+    workspace.projects[0];
+
   return (
     <div className="min-h-screen flex flex-col bg-[#0b0e14]">
       <TopBar
+        mode={workspace.activeMode}
+        onChangeMode={(mode) =>
+          updateWorkspace((w) => ({ ...w, activeMode: mode }))
+        }
         clusterName={state.clusterName}
         health={health}
         activeAlerts={firingAlerts.length}
@@ -211,73 +239,116 @@ export default function ConsoleApp() {
         </div>
       )}
 
-      {/* 主体：左侧 AI 聊天窗口 + 右侧精简监控面板 */}
-      <div className="flex-1 flex flex-col lg:flex-row min-h-0">
-        <CopilotSidebar
-          messages={state.chatHistory}
-          copilotMode={copilotMode}
-          onChangeMode={setCopilotMode}
-          onSend={handleSendChat}
-          onExecuteCard={handleExecuteCard}
-          sending={sending}
-          llmMode={llmMode}
-          llmModel={llmModel}
+      {workspace.activeMode === "app" ? (
+        <AppStudioPane
+          projects={workspace.projects}
+          activeProject={activeProject}
+          onSelectProject={(id) =>
+            updateWorkspace((w) => ({ ...w, activeProjectId: id }))
+          }
+          onNewProject={(prompt) => {
+            const proj = createProjectFromPrompt(prompt);
+            updateWorkspace((w) => ({
+              ...w,
+              projects: [proj, ...w.projects],
+              activeProjectId: proj.id,
+            }));
+            showToast(`已创建 ${proj.name}`);
+          }}
+          onIterateProject={(prompt) => {
+            updateWorkspace((w) => ({
+              ...w,
+              projects: w.projects.map((p) =>
+                p.id === activeProject.id ? iterateProject(p, prompt) : p
+              ),
+            }));
+            showToast("已生成新版本快照");
+          }}
+          onRestoreVersion={(version) => {
+            updateWorkspace((w) => ({
+              ...w,
+              projects: w.projects.map((p) =>
+                p.id === activeProject.id
+                  ? restoreProjectVersion(p, version)
+                  : p
+              ),
+            }));
+            showToast(`已恢复至 v${version}`);
+          }}
+          onResetWorkspace={() => {
+            const seed = createSeedWorkspace();
+            saveWorkspaceState(seed);
+            setWorkspace(seed);
+            showToast("已恢复初始样例项目");
+          }}
         />
+      ) : (
+        <div className="flex-1 flex flex-col lg:flex-row min-h-0">
+          <CopilotSidebar
+            messages={state.chatHistory}
+            copilotMode={copilotMode}
+            onChangeMode={setCopilotMode}
+            onSend={handleSendChat}
+            onExecuteCard={handleExecuteCard}
+            sending={sending}
+            llmMode={llmMode}
+            llmModel={llmModel}
+          />
 
-        <main className="flex-1 overflow-y-auto p-4 lg:p-5 space-y-4 min-w-0">
-          <KpiStrip state={state} />
-          <MetricsCharts metrics={state.metrics} />
+          <main className="flex-1 overflow-y-auto p-4 lg:p-5 space-y-4 min-w-0">
+            <KpiStrip state={state} />
+            <MetricsCharts metrics={state.metrics} />
 
-          {/* 精简 Tab */}
-          <div className="flex items-center gap-4 border-b border-white/[0.07]">
-            {(
-              [
-                { id: "overview", label: "节点与服务" },
-                {
-                  id: "alerts",
-                  label:
-                    firingAlerts.length > 0
-                      ? `告警 (${firingAlerts.length})`
-                      : "告警",
-                },
-                { id: "audit", label: "审计" },
-              ] as const
-            ).map((t) => (
-              <button
-                key={t.id}
-                onClick={() => setActiveTab(t.id)}
-                className={`pb-2 text-xs border-b transition-colors cursor-pointer ${
-                  activeTab === t.id
-                    ? "border-slate-200 text-slate-100"
-                    : "border-transparent text-slate-500 hover:text-slate-300"
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-
-          {activeTab === "overview" && (
-            <div className="space-y-4">
-              <NodesPanel nodes={state.nodes} onAction={handleAction} />
-              <DeploymentsPanel
-                deployments={state.deployments}
-                onAction={handleAction}
-              />
+            <div className="flex items-center gap-4 border-b border-white/[0.07]">
+              {(
+                [
+                  { id: "overview", label: "节点与服务" },
+                  {
+                    id: "alerts",
+                    label:
+                      firingAlerts.length > 0
+                        ? `告警 (${firingAlerts.length})`
+                        : "告警",
+                  },
+                  { id: "audit", label: "审计" },
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => setActiveTab(t.id)}
+                  className={`pb-2 text-xs border-b transition-colors cursor-pointer ${
+                    activeTab === t.id
+                      ? "border-slate-200 text-slate-100"
+                      : "border-transparent text-slate-500 hover:text-slate-300"
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
             </div>
-          )}
 
-          {activeTab === "alerts" && (
-            <AlertsPanel
-              alerts={state.alerts}
-              onAction={handleAction}
-              onAskAi={handleSendChat}
-            />
-          )}
+            {activeTab === "overview" && (
+              <div className="space-y-4">
+                <NodesPanel nodes={state.nodes} onAction={handleAction} />
+                <DeploymentsPanel
+                  deployments={state.deployments}
+                  onAction={handleAction}
+                />
+              </div>
+            )}
 
-          {activeTab === "audit" && <AuditPanel logs={state.auditLogs} />}
-        </main>
-      </div>
+            {activeTab === "alerts" && (
+              <AlertsPanel
+                alerts={state.alerts}
+                onAction={handleAction}
+                onAskAi={handleSendChat}
+              />
+            )}
+
+            {activeTab === "audit" && <AuditPanel logs={state.auditLogs} />}
+          </main>
+        </div>
+      )}
 
       <SettingsModal
         open={settingsOpen}

@@ -13,6 +13,8 @@ import {
 import type { ChaosScenario } from "@/types/cluster";
 
 interface TopBarProps {
+  mode: "app" | "aiops";
+  onChangeMode: (mode: "app" | "aiops") => void;
   clusterName: string;
   health: "HEALTHY" | "WARNING" | "CRITICAL";
   activeAlerts: number;
@@ -30,6 +32,8 @@ const CHAOS_ITEMS: Array<{ id: ChaosScenario; label: string; desc: string }> = [
 ];
 
 export default function TopBar({
+  mode,
+  onChangeMode,
   clusterName,
   health,
   activeAlerts,
@@ -58,87 +62,113 @@ export default function TopBar({
         ? "bg-amber-400"
         : "bg-emerald-400";
 
-  const statusText =
-    health === "CRITICAL"
-      ? `${activeAlerts} 告警`
-      : health === "WARNING"
-        ? `${activeAlerts} 预警`
-        : "健康";
-
   return (
     <header className="sticky top-0 z-30 h-13 border-b border-white/[0.07] bg-[#0b0e14]/95 px-4 backdrop-blur flex items-center justify-between gap-3">
       <div className="flex items-center gap-3 min-w-0">
         <Activity className="h-4 w-4 text-slate-300 shrink-0" />
         <span className="text-sm font-medium text-slate-100 tracking-tight truncate">
-          AIOps Console
+          AIOps Studio
         </span>
-        <span className="hidden sm:inline font-mono text-xs text-slate-500">
-          {clusterName}
-        </span>
-        <span className="inline-flex items-center gap-1.5 text-xs text-slate-400 ml-1">
-          <span className={`h-1.5 w-1.5 rounded-full ${dotColor}`} />
-          {statusText}
-        </span>
+
+        {/* 统一平台模式切换 */}
+        <div className="flex rounded-md border border-white/[0.08] bg-[#12161f] p-0.5 text-xs ml-1">
+          <button
+            onClick={() => onChangeMode("app")}
+            className={`rounded px-2.5 py-0.5 transition-colors cursor-pointer ${
+              mode === "app"
+                ? "bg-white/[0.1] text-slate-100"
+                : "text-slate-500 hover:text-slate-300"
+            }`}
+          >
+            应用构建
+          </button>
+          <button
+            onClick={() => onChangeMode("aiops")}
+            className={`inline-flex items-center gap-1.5 rounded px-2.5 py-0.5 transition-colors cursor-pointer ${
+              mode === "aiops"
+                ? "bg-white/[0.1] text-slate-100"
+                : "text-slate-500 hover:text-slate-300"
+            }`}
+          >
+            <span className={`h-1.5 w-1.5 rounded-full ${dotColor}`} />
+            集群运维
+            {activeAlerts > 0 && (
+              <span className="font-mono text-[10px] text-rose-300">
+                {activeAlerts}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {mode === "aiops" && (
+          <span className="hidden md:inline font-mono text-xs text-slate-500">
+            {clusterName}
+          </span>
+        )}
       </div>
 
       <div className="flex items-center gap-2 shrink-0">
-        <button
-          onClick={onToggleLive}
-          className="inline-flex items-center gap-1.5 rounded-md border border-white/10 px-2.5 py-1 text-xs text-slate-300 hover:bg-white/[0.05] transition-colors cursor-pointer"
-        >
-          {liveEnabled ? (
-            <>
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-              <span>Live</span>
-              <Pause className="h-3 w-3 text-slate-500" />
-            </>
-          ) : (
-            <>
-              <Play className="h-3 w-3 text-slate-400" />
-              <span>已暂停</span>
-            </>
-          )}
-        </button>
+        {mode === "aiops" && (
+          <>
+            <button
+              onClick={onToggleLive}
+              className="inline-flex items-center gap-1.5 rounded-md border border-white/10 px-2.5 py-1 text-xs text-slate-300 hover:bg-white/[0.05] transition-colors cursor-pointer"
+            >
+              {liveEnabled ? (
+                <>
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                  <span>Live</span>
+                  <Pause className="h-3 w-3 text-slate-500" />
+                </>
+              ) : (
+                <>
+                  <Play className="h-3 w-3 text-slate-400" />
+                  <span>已暂停</span>
+                </>
+              )}
+            </button>
 
-        <div className="relative" ref={menuRef}>
-          <button
-            onClick={() => setMenuOpen((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-md border border-white/10 px-2.5 py-1 text-xs text-slate-300 hover:bg-white/[0.05] transition-colors cursor-pointer"
-          >
-            <Zap className="h-3 w-3 text-amber-400" />
-            <span>故障注入</span>
-            <ChevronDown className="h-3 w-3 text-slate-500" />
-          </button>
-
-          {menuOpen && (
-            <div className="absolute right-0 mt-1.5 w-56 rounded-lg border border-white/10 bg-[#131720] p-1 shadow-xl z-50">
-              {CHAOS_ITEMS.map((item) => (
-                <button
-                  key={item.id}
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onTriggerChaos(item.id);
-                  }}
-                  className="w-full rounded-md px-2.5 py-1.5 text-left hover:bg-white/[0.06] transition-colors cursor-pointer"
-                >
-                  <div className="text-xs text-slate-200">{item.label}</div>
-                  <div className="text-[11px] text-slate-500">{item.desc}</div>
-                </button>
-              ))}
-              <div className="my-1 border-t border-white/[0.07]" />
+            <div className="relative" ref={menuRef}>
               <button
-                onClick={() => {
-                  setMenuOpen(false);
-                  onTriggerChaos("reset_healthy");
-                }}
-                className="w-full flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-left text-xs text-slate-300 hover:bg-white/[0.06] cursor-pointer"
+                onClick={() => setMenuOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-white/10 px-2.5 py-1 text-xs text-slate-300 hover:bg-white/[0.05] transition-colors cursor-pointer"
               >
-                <RotateCcw className="h-3 w-3 text-slate-400" />
-                重置健康状态
+                <Zap className="h-3 w-3 text-amber-400" />
+                <span>故障注入</span>
+                <ChevronDown className="h-3 w-3 text-slate-500" />
               </button>
+
+              {menuOpen && (
+                <div className="absolute right-0 mt-1.5 w-56 rounded-lg border border-white/10 bg-[#131720] p-1 shadow-xl z-50">
+                  {CHAOS_ITEMS.map((item) => (
+                    <button
+                      key={item.id}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onTriggerChaos(item.id);
+                      }}
+                      className="w-full rounded-md px-2.5 py-1.5 text-left hover:bg-white/[0.06] transition-colors cursor-pointer"
+                    >
+                      <div className="text-xs text-slate-200">{item.label}</div>
+                      <div className="text-[11px] text-slate-500">{item.desc}</div>
+                    </button>
+                  ))}
+                  <div className="my-1 border-t border-white/[0.07]" />
+                  <button
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onTriggerChaos("reset_healthy");
+                    }}
+                    className="w-full flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-left text-xs text-slate-300 hover:bg-white/[0.06] cursor-pointer"
+                  >
+                    <RotateCcw className="h-3 w-3 text-slate-400" />
+                    重置健康状态
+                  </button>
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          </>
+        )}
 
         <button
           onClick={onOpenSettings}
