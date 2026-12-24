@@ -16,7 +16,7 @@ import {
   generateFilesForKind,
 } from "./app-templates";
 
-const STORAGE_KEY = "demo-platform-workspace-v2";
+const STORAGE_KEY = "demo-platform-workspace-v3";
 
 function uid(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;

@@ -125,13 +125,13 @@ export default function AppStudioPane({
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3" key={thread.id}>
           {messages.map((msg) => {
             const isUser = msg.role === "user";
             return (
               <div
                 key={msg.id}
-                className={`flex flex-col ${isUser ? "items-end" : "items-start"}`}
+                className={`flex flex-col anim-msg ${isUser ? "items-end" : "items-start"}`}
               >
                 <div
                   className={`rounded-lg px-3 py-2 text-xs max-w-[94%] leading-relaxed ${
@@ -265,13 +265,13 @@ export default function AppStudioPane({
         </div>
 
         {tab === "preview" && (
-          <div className="flex-1 flex justify-center overflow-auto p-3 lg:p-4 bg-[#090c11]">
+          <div className="flex-1 flex justify-center overflow-auto p-3 lg:p-4 bg-[#090c11] anim-panel">
             <iframe
               key={`${project.id}-${currentVersion}-${reloadKey}`}
               srcDoc={srcDoc}
               title={project.name}
               sandbox="allow-scripts allow-forms allow-modals allow-same-origin"
-              className={`h-[calc(100vh-8rem)] min-h-[540px] rounded-xl border border-white/[0.08] bg-[#0b0e14] transition-all ${
+              className={`h-[calc(100vh-8rem)] min-h-[540px] rounded-xl border border-white/[0.08] bg-[#0b0e14] transition-all duration-200 ${
                 viewport === "mobile" ? "w-[390px]" : "w-full"
               }`}
             />
@@ -279,7 +279,7 @@ export default function AppStudioPane({
         )}
 
         {tab === "code" && (
-          <div className="flex-1 flex flex-col min-h-0">
+          <div className="flex-1 flex flex-col min-h-0 anim-panel">
             <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-2 bg-[#0e1118]">
               <div className="flex items-center gap-2">
                 {(["index.html", "styles.css", "app.js"] as FileKey[]).map((fk) => (
@@ -311,7 +311,7 @@ export default function AppStudioPane({
         )}
 
         {tab === "history" && (
-          <div className="flex-1 overflow-y-auto p-4">
+          <div className="flex-1 overflow-y-auto p-4 anim-panel">
             <div className="max-w-3xl space-y-2.5">
               {[...snapshots].reverse().map((snap) => {
                 const isCurrent = snap.version === currentVersion;

@@ -121,7 +121,7 @@ export default function TopBar({
               </button>
 
               {menuOpen && (
-                <div className="absolute right-0 mt-1.5 w-56 rounded-lg border border-white/10 bg-[#131720] p-1 shadow-xl z-50">
+                <div className="absolute right-0 mt-1.5 w-56 rounded-lg border border-white/10 bg-[#131720] p-1 shadow-xl z-50 anim-modal">
                   {CHAOS_ITEMS.map((item) => (
                     <button
                       key={item.id}

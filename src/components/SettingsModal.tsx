@@ -38,8 +38,8 @@ export default function SettingsModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div className="w-full max-w-md rounded-xl border border-white/10 bg-[#12161f] shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 anim-fade">
+      <div className="w-full max-w-md rounded-xl border border-white/10 bg-[#12161f] shadow-2xl overflow-hidden anim-modal">
         <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-3.5">
           <div>
             <h2 className="text-sm font-medium text-slate-100">LLM API 设置</h2>

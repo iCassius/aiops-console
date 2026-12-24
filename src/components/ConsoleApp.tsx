@@ -282,7 +282,7 @@ export default function ConsoleApp() {
       />
 
       {toast && (
-        <div className="fixed bottom-4 right-4 z-50 rounded-md border border-white/10 bg-[#171c26] px-3 py-2 text-xs text-slate-200 shadow-xl">
+        <div className="fixed bottom-4 right-4 z-50 rounded-md border border-white/10 bg-[#171c26] px-3 py-2 text-xs text-slate-200 shadow-xl anim-modal">
           {toast}
         </div>
       )}
@@ -328,7 +328,7 @@ export default function ConsoleApp() {
         />
 
         {isOpsProject ? (
-          <div className="flex-1 flex flex-col lg:flex-row min-h-0 min-w-0">
+          <div key={`${activeProject.id}-${activeThread.id}`} className="flex-1 flex flex-col lg:flex-row min-h-0 min-w-0 anim-panel">
             <CopilotSidebar
               messages={opsMessages}
               copilotMode={copilotMode}
@@ -394,39 +394,41 @@ export default function ConsoleApp() {
             </main>
           </div>
         ) : (
-          <AppStudioPane
-            project={activeProject}
-            thread={activeThread}
-            onIterateProject={(prompt) => {
-              updateWorkspace((w) => ({
-                ...w,
-                projects: w.projects.map((p) =>
-                  p.id === activeProject.id
-                    ? iterateProjectInThread(p, activeThread.id, prompt)
-                    : p
-                ),
-              }));
-              showToast("已生成新版本快照");
-            }}
-            onRestoreVersion={(version) => {
-              updateWorkspace((w) => ({
-                ...w,
-                projects: w.projects.map((p) =>
-                  p.id === activeProject.id
-                    ? restoreProjectVersionInThread(p, activeThread.id, version)
-                    : p
-                ),
-              }));
-              showToast(`已恢复至 v${version}`);
-            }}
-          />
+          <div key={activeProject.id} className="flex-1 flex min-h-0 min-w-0 anim-panel">
+            <AppStudioPane
+              project={activeProject}
+              thread={activeThread}
+              onIterateProject={(prompt) => {
+                updateWorkspace((w) => ({
+                  ...w,
+                  projects: w.projects.map((p) =>
+                    p.id === activeProject.id
+                      ? iterateProjectInThread(p, activeThread.id, prompt)
+                      : p
+                  ),
+                }));
+                showToast("已生成新版本快照");
+              }}
+              onRestoreVersion={(version) => {
+                updateWorkspace((w) => ({
+                  ...w,
+                  projects: w.projects.map((p) =>
+                    p.id === activeProject.id
+                      ? restoreProjectVersionInThread(p, activeThread.id, version)
+                      : p
+                  ),
+                }));
+                showToast(`已恢复至 v${version}`);
+              }}
+            />
+          </div>
         )}
       </div>
 
       {/* 新建项目弹窗 */}
       {newProjOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-xl border border-white/10 bg-[#12161f] shadow-2xl overflow-hidden">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 anim-fade">
+          <div className="w-full max-w-md rounded-xl border border-white/10 bg-[#12161f] shadow-2xl overflow-hidden anim-modal">
             <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-3.5">
               <h2 className="text-sm font-medium text-slate-100">新建项目</h2>
               <button

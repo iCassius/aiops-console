@@ -33,34 +33,59 @@ function summarizeCluster(state: ClusterState): string {
   return `Nodes: ${nodes}\nServices: ${deps}\nAlerts: ${firing.map((a) => `[${a.severity}] ${a.title}`).join(", ") || "none"}`;
 }
 
-/** 严格提取用户输入的疑似服务名 / 节点名（如 foo-service、nginx-proxy、node-99、abc-api） */
+const IGNORED_IDENTIFIERS = new Set([
+  "pod",
+  "pods",
+  "node",
+  "nodes",
+  "deploy",
+  "deployment",
+  "deployments",
+  "all",
+  "svc",
+  "service",
+  "cluster",
+  "prod-cluster-01",
+  "v1",
+  "v2",
+  "api",
+  "qps",
+  "p99",
+  "cpu",
+  "mem",
+  "oom",
+  "5xx",
+  "4xx",
+  "http",
+  "https",
+  "k8s",
+  "kubectl",
+  "aiops",
+]);
+
+/** 严格提取用户输入的疑似服务名 / 节点名（覆盖中英文动作词 + 带连字符标识符） */
 function extractMentionedIdentifiers(prompt: string): {
   serviceTokens: string[];
   nodeTokens: string[];
 } {
-  const nodeMatches = prompt.match(/\bnode-[a-z0-9-]+\b/gi) || [];
-  const serviceMatches =
-    prompt.match(
-      /\b[a-z][a-z0-9]*(?:-[a-z0-9]+)*-(?:service|api|gateway|worker|db|proxy|server|app|cache|svc|job)\b/gi
-    ) || [];
+  const nodeMatches = prompt.match(/\bnode[-_]?[a-z0-9-]+\b/gi) || [];
+  const hyphenMatches = prompt.match(/\b[a-z][a-z0-9]*(?:-[a-z0-9]+)+\b/gi) || [];
 
-  // 也捕获 “扩容 xxx 到” / “回滚 xxx” / “重启 xxx” 之后的英文标识符
-  const verbMatch = prompt.match(
-    /(?:扩容|缩容|回滚|回退|重启|scale|rollback|restart)\s+([a-z][a-z0-9_-]{2,})/i
-  );
-  const extraTokens: string[] = [];
-  if (verbMatch?.[1]) {
-    const t = verbMatch[1].toLowerCase();
-    if (!["pod", "pods", "node", "deploy", "deployment", "all"].includes(t)) {
-      extraTokens.push(t);
-    }
-  }
+  const verbMatches = Array.from(
+    prompt.matchAll(
+      /(?:扩容|缩容|回滚|回退|重启|排水|隔离|恢复|检查|查看|诊断|操作|删除|scale|rollback|restart|drain|cordon|uncordon|check)\s+([a-z][a-z0-9_-]*)/gi
+    )
+  ).map((m) => m[1]);
+
+  const serviceTokens = Array.from(
+    new Set([...hyphenMatches, ...verbMatches].map((x) => x.toLowerCase()))
+  ).filter((t) => !IGNORED_IDENTIFIERS.has(t) && !/^node[-_]?\d/.test(t) && !/^v\d+\.\d+/.test(t));
 
   return {
-    nodeTokens: Array.from(new Set(nodeMatches.map((x) => x.toLowerCase()))),
-    serviceTokens: Array.from(
-      new Set([...serviceMatches.map((x) => x.toLowerCase()), ...extraTokens])
+    nodeTokens: Array.from(
+      new Set(nodeMatches.map((x) => x.toLowerCase().replace("_", "-")))
     ),
+    serviceTokens,
   };
 }
 
@@ -343,6 +368,32 @@ export function runLocalAiopsEngine(
           payload: { action: "drain_node", targetId: node.id },
         }),
       ],
+    };
+  }
+
+  const isDiagnosticQuery =
+    q.includes("告警") ||
+    q.includes("异常") ||
+    q.includes("状态") ||
+    q.includes("健康") ||
+    q.includes("巡检") ||
+    q.includes("分析") ||
+    q.includes("诊断") ||
+    q.includes("根因") ||
+    q.includes("延迟") ||
+    q.includes("错误") ||
+    q.includes("5xx") ||
+    q.includes("status") ||
+    q.includes("health") ||
+    q.includes("alert") ||
+    q.includes("diagnos");
+
+  if (!isDiagnosticQuery) {
+    return {
+      content: `暂未识别到明确的运维目标或操作意图，已安全兜底且未生成任何变更指令。\n\n你可以尝试：\n- 巡检与诊断：\`集群状态\`、\`分析告警\`\n- 服务操作：\`扩容 order-service 到 5\`、\`回滚 api-gateway\`、\`重启 payment-api\`\n- 节点操作：\`排水 node-03\`、\`恢复 node-03\`\n- 可用服务：${validServiceIds.map((id) => `\`${id}\``).join("、")}`,
+      llmMode: "fallback",
+      modelName: "Built-in Engine",
+      actions: [],
     };
   }
 

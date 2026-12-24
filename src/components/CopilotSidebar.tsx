@@ -138,7 +138,7 @@ export default function CopilotSidebar({
           return (
             <div
               key={msg.id}
-              className={`flex flex-col ${isUser ? "items-end" : "items-start"}`}
+              className={`flex flex-col anim-msg ${isUser ? "items-end" : "items-start"}`}
             >
               <div
                 className={`rounded-lg px-3 py-2 text-xs max-w-[92%] ${
