@@ -1,0 +1,45 @@
+name: Auto Cleanup
+
+on:
+  schedule:
+    # Run weekly on Sunday at 03:00 UTC
+    - cron: "0 3 * * 0"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clean old workflow runs (keep latest 5 per workflow)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -e
+          for wf_id in $(gh api "repos/${REPO}/actions/workflows" --jq '.workflows[].id'); do
+            echo "Checking workflow ID: ${wf_id}"
+            old_runs=$(gh api "repos/${REPO}/actions/workflows/${wf_id}/runs?per_page=100" \
+              --jq '.workflow_runs | sort_by(.created_at) | reverse | .[5:] | .[].id')
+            for run_id in ${old_runs}; do
+              echo "Deleting run ${run_id}"
+              gh api -X DELETE "repos/${REPO}/actions/runs/${run_id}" || true
+            done
+          done
+
+      - name: Clean stale Actions caches (older than 7 days)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -e
+          cutoff=$(date -u -d "7 days ago" +"%Y-%m-%dT%H:%M:%SZ")
+          cache_ids=$(gh api "repos/${REPO}/actions/caches?per_page=100" \
+            --jq ".actions_caches[] | select(.last_accessed_at < \"${cutoff}\") | .id")
+          for cid in ${cache_ids}; do
+            echo "Deleting cache ${cid}"
+            gh api -X DELETE "repos/${REPO}/actions/caches/${cid}" || true
+          done
