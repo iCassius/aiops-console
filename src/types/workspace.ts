@@ -1,9 +1,13 @@
+import type { ChatMessage } from "@/types/cluster";
+
 export type AppTemplateKind =
   | "2048"
   | "tasks"
   | "pomodoro"
   | "markdown"
   | "generic";
+
+export type ProjectKind = AppTemplateKind | "cluster-ops";
 
 export interface AppFiles {
   "index.html": string;
@@ -29,19 +33,31 @@ export interface AppChatMessage {
   snapshotVersion?: number;
 }
 
-export interface AppProject {
+export interface ProjectThread {
+  id: string;
+  title: string;
+  updatedAt: string;
+  /** 应用类项目的子会话消息 */
+  appMessages?: AppChatMessage[];
+  /** 集群运维类项目的子会话消息 */
+  opsMessages?: ChatMessage[];
+}
+
+export interface WorkspaceProject {
   id: string;
   name: string;
-  kind: AppTemplateKind;
+  kind: ProjectKind;
   description: string;
   updatedAt: string;
-  currentVersion: number;
-  snapshots: AppSnapshot[];
-  messages: AppChatMessage[];
+  /** 仅应用类项目拥有版本快照 */
+  currentVersion?: number;
+  snapshots?: AppSnapshot[];
+  /** 项目下的多个子会话 */
+  threads: ProjectThread[];
 }
 
 export interface WorkspaceState {
-  projects: AppProject[];
-  activeMode: "app" | "aiops";
+  projects: WorkspaceProject[];
   activeProjectId: string;
+  activeThreadId: string;
 }

@@ -13,8 +13,9 @@ import {
 import type { ChaosScenario } from "@/types/cluster";
 
 interface TopBarProps {
-  mode: "app" | "aiops";
-  onChangeMode: (mode: "app" | "aiops") => void;
+  projectName: string;
+  threadTitle: string;
+  isOpsProject: boolean;
   clusterName: string;
   health: "HEALTHY" | "WARNING" | "CRITICAL";
   activeAlerts: number;
@@ -32,8 +33,9 @@ const CHAOS_ITEMS: Array<{ id: ChaosScenario; label: string; desc: string }> = [
 ];
 
 export default function TopBar({
-  mode,
-  onChangeMode,
+  projectName,
+  threadTitle,
+  isOpsProject,
   clusterName,
   health,
   activeAlerts,
@@ -64,51 +66,31 @@ export default function TopBar({
 
   return (
     <header className="sticky top-0 z-30 h-13 border-b border-white/[0.07] bg-[#0b0e14]/95 px-4 backdrop-blur flex items-center justify-between gap-3">
-      <div className="flex items-center gap-3 min-w-0">
+      <div className="flex items-center gap-2 min-w-0">
         <Activity className="h-4 w-4 text-slate-300 shrink-0" />
-        <span className="text-sm font-medium text-slate-100 tracking-tight truncate">
+        <span className="text-sm font-medium text-slate-100 tracking-tight shrink-0">
           AIOps Studio
         </span>
+        <span className="text-slate-600">/</span>
+        <span className="text-xs text-slate-300 truncate">{projectName}</span>
+        <span className="hidden sm:inline text-slate-600">/</span>
+        <span className="hidden sm:inline text-xs text-slate-500 truncate">
+          {threadTitle}
+        </span>
 
-        {/* 统一平台模式切换 */}
-        <div className="flex rounded-md border border-white/[0.08] bg-[#12161f] p-0.5 text-xs ml-1">
-          <button
-            onClick={() => onChangeMode("app")}
-            className={`rounded px-2.5 py-0.5 transition-colors cursor-pointer ${
-              mode === "app"
-                ? "bg-white/[0.1] text-slate-100"
-                : "text-slate-500 hover:text-slate-300"
-            }`}
-          >
-            应用构建
-          </button>
-          <button
-            onClick={() => onChangeMode("aiops")}
-            className={`inline-flex items-center gap-1.5 rounded px-2.5 py-0.5 transition-colors cursor-pointer ${
-              mode === "aiops"
-                ? "bg-white/[0.1] text-slate-100"
-                : "text-slate-500 hover:text-slate-300"
-            }`}
-          >
+        {isOpsProject && (
+          <span className="hidden md:inline-flex items-center gap-1.5 ml-2 font-mono text-[11px] text-slate-400">
             <span className={`h-1.5 w-1.5 rounded-full ${dotColor}`} />
-            集群运维
-            {activeAlerts > 0 && (
-              <span className="font-mono text-[10px] text-rose-300">
-                {activeAlerts}
-              </span>
-            )}
-          </button>
-        </div>
-
-        {mode === "aiops" && (
-          <span className="hidden md:inline font-mono text-xs text-slate-500">
             {clusterName}
+            {activeAlerts > 0 && (
+              <span className="text-rose-300">· {activeAlerts} 告警</span>
+            )}
           </span>
         )}
       </div>
 
       <div className="flex items-center gap-2 shrink-0">
-        {mode === "aiops" && (
+        {isOpsProject && (
           <>
             <button
               onClick={onToggleLive}
