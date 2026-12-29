@@ -56,6 +56,7 @@ export default function ConsoleApp() {
   const [sending, setSending] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [streamChars, setStreamChars] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [newProjOpen, setNewProjOpen] = useState(false);
   const [newProjPrompt, setNewProjPrompt] = useState("");
@@ -114,7 +115,7 @@ export default function ConsoleApp() {
     []
   );
 
-  /** 调用真实服务端 /api/generate（零假降级，诚实反映生成结果与错误） */
+  /** 调用真实服务端 /api/generate（NDJSON 流式接收，避免 CDN 554 首字节超时） */
   const runLiveGeneration = useCallback(
     async (
       projectId: string,
@@ -123,23 +124,17 @@ export default function ConsoleApp() {
       currentFiles?: AppFiles
     ) => {
       setGenerating(true);
+      setStreamChars(0);
       try {
         const res = await fetch("/api/generate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ prompt, currentFiles }),
         });
-        const data = (await res.json()) as {
-          ok?: boolean;
-          error?: string;
-          summary?: string;
-          files?: AppFiles;
-          model?: string;
-          latencyMs?: number;
-          tokens?: { total?: number };
-        };
 
-        if (!res.ok || !data.ok || !data.files) {
+        const contentType = res.headers.get("content-type") || "";
+        if (!res.ok || !contentType.includes("ndjson") || !res.body) {
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
           const msg = data.error || `请求失败（HTTP ${res.status}）`;
           updateWorkspace((w) => ({
             ...w,
@@ -153,24 +148,85 @@ export default function ConsoleApp() {
           return;
         }
 
-        updateWorkspace((w) => ({
-          ...w,
-          projects: w.projects.map((p) =>
-            p.id === projectId
-              ? applyLiveGenerationToProject(p, threadId, {
-                  prompt,
-                  summary: data.summary || "已生成最新源码",
-                  files: data.files!,
-                  model: data.model || "live-model",
-                  latencyMs: data.latencyMs || 0,
-                  totalTokens: data.tokens?.total || 0,
-                })
-              : p
-          ),
-        }));
-        showToast(
-          `现场生成完成（${((data.latencyMs || 0) / 1000).toFixed(1)}s）`
-        );
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let finished = false;
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed) continue;
+            try {
+              const evt = JSON.parse(trimmed) as {
+                type?: string;
+                chars?: number;
+                error?: string;
+                summary?: string;
+                files?: AppFiles;
+                model?: string;
+                latencyMs?: number;
+                tokens?: { total?: number };
+              };
+              if (evt.type === "progress" && typeof evt.chars === "number") {
+                setStreamChars(evt.chars);
+              } else if (evt.type === "error") {
+                finished = true;
+                const msg = evt.error || "生成失败";
+                updateWorkspace((w) => ({
+                  ...w,
+                  projects: w.projects.map((p) =>
+                    p.id === projectId
+                      ? appendLiveErrorToProject(p, threadId, msg)
+                      : p
+                  ),
+                }));
+                showToast(msg);
+              } else if (evt.type === "done" && evt.files) {
+                finished = true;
+                updateWorkspace((w) => ({
+                  ...w,
+                  projects: w.projects.map((p) =>
+                    p.id === projectId
+                      ? applyLiveGenerationToProject(p, threadId, {
+                          prompt,
+                          summary: evt.summary || "已生成最新源码",
+                          files: evt.files!,
+                          model: evt.model || "live-model",
+                          latencyMs: evt.latencyMs || 0,
+                          totalTokens: evt.tokens?.total || 0,
+                        })
+                      : p
+                  ),
+                }));
+                showToast(
+                  `现场生成完成（${((evt.latencyMs || 0) / 1000).toFixed(1)}s）`
+                );
+              }
+            } catch {
+              // ignore single malformed line
+            }
+          }
+        }
+
+        if (!finished) {
+          const msg = "生成连接意外中断，请重试。";
+          updateWorkspace((w) => ({
+            ...w,
+            projects: w.projects.map((p) =>
+              p.id === projectId
+                ? appendLiveErrorToProject(p, threadId, msg)
+                : p
+            ),
+          }));
+          showToast(msg);
+        }
       } catch (err) {
         const msg =
           err instanceof Error ? err.message : "网络异常，无法连接生成接口";
@@ -185,6 +241,7 @@ export default function ConsoleApp() {
         showToast(msg);
       } finally {
         setGenerating(false);
+        setStreamChars(0);
       }
     },
     [showToast, updateWorkspace]
@@ -500,6 +557,7 @@ export default function ConsoleApp() {
               thread={activeThread}
               generating={generating}
               elapsedSec={elapsedSec}
+              streamChars={streamChars}
               onSendPrompt={(prompt) => {
                 if (activeProject.origin === "live") {
                   const curSnap =

@@ -23,6 +23,7 @@ interface AppStudioPaneProps {
   thread: ProjectThread;
   generating: boolean;
   elapsedSec: number;
+  streamChars?: number;
   onSendPrompt: (prompt: string) => void;
   onRestoreVersion: (version: number) => void;
 }
@@ -57,6 +58,7 @@ export default function AppStudioPane({
   thread,
   generating,
   elapsedSec,
+  streamChars = 0,
   onSendPrompt,
   onRestoreVersion,
 }: AppStudioPaneProps) {
@@ -222,7 +224,10 @@ export default function AppStudioPane({
             <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/[0.07] px-3 py-2.5 text-xs text-emerald-200 flex items-center gap-2 anim-msg">
               <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
               <span>
-                正在调用实时模型生成独立源码... <span className="font-mono">{elapsedSec}s</span>
+                正在实时生成源码...{" "}
+                <span className="font-mono">
+                  {elapsedSec}s{streamChars > 0 ? ` · ${streamChars.toLocaleString()} chars` : ""}
+                </span>
               </span>
             </div>
           )}
@@ -367,7 +372,9 @@ export default function AppStudioPane({
                   正在由实时模型现场生成独立 React 源码...
                 </div>
                 <div className="font-mono text-xs text-slate-500">
-                  已耗时 {elapsedSec}s（完成后将自动渲染预览）
+                  已耗时 {elapsedSec}s
+                  {streamChars > 0 ? ` · 已流式接收 ${streamChars.toLocaleString()} 字符` : ""}
+                  （完成后自动渲染预览）
                 </div>
               </>
             ) : (
