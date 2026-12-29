@@ -19,11 +19,15 @@ const SYSTEM_PROMPT = `你是一名资深全栈前端工程师。用户会用自
    - **每个 .jsx 文件顶部必须显式写 \`import React, { useState, useEffect, ... } from "react";\`**。
    - **禁止使用任何第三方 npm 包**（如 lucide-react、framer-motion、lodash、axios 等），图标请用 Unicode 字符或内联 SVG。
    - 不要使用 TypeScript 类型注解，只写标准 JS / JSX。
-   - 如果需要监听键盘方向键（ArrowUp/ArrowDown/ArrowLeft/ArrowRight），务必调用 \`e.preventDefault()\` 并确保在组件卸载时移除监听器。
-   - 界面采用简洁精致的深色或浅色主题，居中美观，按钮清晰可用。
-   - 保证所有状态和交互逻辑完整可运行（如游戏需包含计分、最高分 localStorage 持久化、重开与胜负判定）。
-4. 在所有 <file> 标签之前，用一行简短的 \`<summary>一句话说明本次生成或修改内容</summary>\` 总结。
-5. 代码保持精简清晰、无冗余注释，确保在单次输出内完整收尾所有 <file> 标签。`;
+   - 键盘监听（ArrowUp/ArrowDown/ArrowLeft/ArrowRight/WASD）务必调用 \`e.preventDefault()\`，使用函数式 \`setState\` 或 \`useRef\` 避免闭包陈旧，并在组件卸载时移除监听器。
+4. 动画、布局与交互质量标准（通用前端规范）：
+   - **防抖动**：主画布/棋盘必须锁定固定容器宽度与 \`aspect-ratio: 1 / 1\`；计分/步数/计时等动态数字必须使用 \`font-variant-numeric: tabular-nums\` 与固定宽度，绝不允许数字或内容变化导致布局跳动。
+   - **真实位移动画**：凡涉及格子移动、滑块或位置变化的应用，**严禁用 \`grid.flat().map\` 直接原地渲染数字**。必须采用「固定底板背景网格层 + \`position: absolute\` 浮动元素层」，给每个实体分配全局唯一且稳定的 \`id\` 作为 React \`key\`，用 \`transform: translate3d(x, y, 0)\` + \`transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1)\` 实现丝滑位移。
+   - **状态反馈动效**：新生成的元素附加缩放入场动画（\`@keyframes tilePop\`）；合并或得分变化的元素附加弹性回弹动画（\`@keyframes tileMerge\`）。
+   - **完整控制方式**：涉及方向控制的应用必须同时提供：① 键盘方向键 + WASD；② 页面下方清晰可点击的四个方向按钮（\`↑ ← ↓ →\`）；③ 触控滑动手势（\`touchstart\` / \`touchend\`）。
+   - **严谨状态机**：仅当操作确实引起位置变化或合并时才增加步数/生成新元素；包含重新开始、最高分 \`localStorage\` 持久化与胜负/结束状态遮罩。
+5. 在所有 <file> 标签之前，用一行简短的 \`<summary>一句话说明本次生成或修改内容</summary>\` 总结。
+6. 代码保持精简清晰、无冗余注释，确保在单次输出内完整收尾所有 <file> 标签。`;
 
 function parseGeneratedOutput(raw: string): {
   summary: string;
@@ -173,7 +177,7 @@ export async function POST(req: NextRequest) {
           signal: abortCtrl.signal,
           body: JSON.stringify({
             model,
-            temperature: 0.25,
+            temperature: 0.2,
             max_tokens: maxTokens,
             stream: true,
             stream_options: { include_usage: true },
