@@ -45,6 +45,7 @@ import CopilotSidebar from "./CopilotSidebar";
 import AppStudioPane from "./AppStudioPane";
 import SettingsModal from "./SettingsModal";
 import ReadmeModal from "./ReadmeModal";
+import { DEFAULT_SYSTEM_PROMPT } from "@/lib/default-prompt";
 
 type ActiveTab = "overview" | "alerts" | "audit";
 
@@ -68,6 +69,7 @@ export default function ConsoleApp() {
     apiKey: "",
     model: "gpt-4o-mini",
   });
+  const [systemPrompt, setSystemPrompt] = useState<string>(DEFAULT_SYSTEM_PROMPT);
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = useCallback((text: string) => {
@@ -79,6 +81,8 @@ export default function ConsoleApp() {
     try {
       const saved = localStorage.getItem("aiops-llm-config");
       if (saved) setLlmConfig(JSON.parse(saved));
+      const savedPrompt = localStorage.getItem("aiops-system-prompt");
+      if (savedPrompt) setSystemPrompt(savedPrompt);
     } catch {
       // ignore
     }
@@ -133,7 +137,14 @@ export default function ConsoleApp() {
         const res = await fetch("/api/generate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ prompt, currentFiles }),
+          body: JSON.stringify({
+            prompt,
+            currentFiles,
+            systemPrompt:
+              systemPrompt.trim() !== DEFAULT_SYSTEM_PROMPT.trim()
+                ? systemPrompt
+                : undefined,
+          }),
         });
 
         if (!res.ok) {
@@ -285,7 +296,7 @@ export default function ConsoleApp() {
         setStreamText("");
       }
     },
-    [showToast, updateWorkspace]
+    [showToast, systemPrompt, updateWorkspace]
   );
 
   const handleSaveLlm = (cfg: LlmOverrideConfig) => {
@@ -745,6 +756,15 @@ export default function ConsoleApp() {
         onClose={() => setSettingsOpen(false)}
         config={llmConfig}
         onSave={handleSaveLlm}
+        systemPrompt={systemPrompt}
+        onSaveSystemPrompt={(next) => {
+          setSystemPrompt(next);
+          try {
+            localStorage.setItem("aiops-system-prompt", next);
+          } catch {
+            // ignore
+          }
+        }}
       />
       <ReadmeModal open={readmeOpen} onClose={() => setReadmeOpen(false)} />
     </div>
