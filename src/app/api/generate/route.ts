@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getClientIp, getRateConfig, tryAcquireGenerationSlot } from "@/lib/rate-limit";
 import { DEFAULT_SYSTEM_PROMPT, MAX_SYSTEM_PROMPT_CHARS } from "@/lib/default-prompt";
+import { appendServerAudit } from "@/lib/audit-log";
 
 export const dynamic = "force-dynamic";
 
@@ -157,6 +158,14 @@ export async function POST(req: NextRequest) {
       }, 2500);
 
       // 立即返回首字节
+      appendServerAudit("generate_start", {
+        ip,
+        ua: (req.headers.get("user-agent") || "").slice(0, 140),
+        model,
+        isIteration: Boolean(existingFiles),
+        isCustomPrompt: Boolean(customSys),
+        prompt: prompt.slice(0, 300),
+      });
       send({ type: "start", model, remainingToday: slot.remainingToday });
 
       try {
@@ -179,6 +188,12 @@ export async function POST(req: NextRequest) {
 
         if (!res.ok || !res.body) {
           const errText = await res.text().catch(() => "");
+          appendServerAudit("generate_error", {
+            ip,
+            status: res.status,
+            latencyMs: Date.now() - startedAt,
+            reason: errText.slice(0, 200),
+          });
           send({
             type: "error",
             ok: false,
@@ -239,6 +254,12 @@ export async function POST(req: NextRequest) {
         const parsed = parseGeneratedOutput(fullText);
 
         if (Object.keys(parsed.files).length === 0) {
+          appendServerAudit("generate_error", {
+            ip,
+            latencyMs,
+            reason: "empty_parsed_files",
+            rawChars: fullText.length,
+          });
           send({
             type: "error",
             ok: false,
@@ -248,6 +269,14 @@ export async function POST(req: NextRequest) {
           return;
         }
 
+        appendServerAudit("generate_done", {
+          ip,
+          model,
+          latencyMs,
+          tokens: totalTokens || Math.ceil(fullText.length / 3.5),
+          files: Object.keys(parsed.files),
+          summary: parsed.summary.slice(0, 160),
+        });
         send({
           type: "done",
           ok: true,

@@ -152,10 +152,7 @@ export default function SettingsModal({
         {tab === "prompt" ? (
           <>
             <div className="p-5 space-y-3 text-xs flex-1 overflow-y-auto min-h-0">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-[11px] text-slate-400">
-                  修改仅对当前浏览器生效，并会追加记录到服务端审计日志（不会覆盖其他访客的默认配置）。
-                </p>
+              <div className="flex items-center justify-end gap-2">
                 <span className="font-mono text-[10px] text-slate-500 shrink-0">
                   {promptDraft.length}/{MAX_SYSTEM_PROMPT_CHARS}
                 </span>

@@ -77,6 +77,14 @@ export default function ConsoleApp() {
     setTimeout(() => setToast(null), 3200);
   }, []);
 
+  const trackEvent = useCallback((event: string, detail?: Record<string, unknown>) => {
+    fetch("/api/event", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ event, detail }),
+    }).catch(() => {});
+  }, []);
+
   useEffect(() => {
     try {
       const saved = localStorage.getItem("aiops-llm-config");
@@ -88,7 +96,8 @@ export default function ConsoleApp() {
     }
     setState(loadClusterState());
     setWorkspace(loadWorkspaceState());
-  }, []);
+    trackEvent("page_view");
+  }, [trackEvent]);
 
   useEffect(() => {
     if (!liveEnabled) return;
@@ -310,6 +319,7 @@ export default function ConsoleApp() {
   };
 
   const handleTriggerChaos = (scenario: ChaosScenario) => {
+    trackEvent("chaos_trigger", { scenario });
     setState((prev) => {
       if (!prev) return prev;
       const res = triggerChaosScenario(prev, scenario);
@@ -325,6 +335,7 @@ export default function ConsoleApp() {
     req: OpsActionRequest & { messageId?: string; actionCardId?: string }
   ) => {
     if (!state || !workspace) return;
+    trackEvent("ops_action", { action: req.action, targetId: req.targetId, replicas: req.replicas });
     const res = executeOpsAction(state, req);
     setState(res.state);
     showToast(res.message);
@@ -349,6 +360,7 @@ export default function ConsoleApp() {
 
   const handleSendOpsChat = async (text: string) => {
     if (!state || !workspace || sending) return;
+    trackEvent("ops_chat", { text: text.slice(0, 120) });
     const projId = workspace.activeProjectId;
     const threadId = workspace.activeThreadId;
     setSending(true);
@@ -425,6 +437,7 @@ export default function ConsoleApp() {
   const handleCreateLiveProject = (prompt: string) => {
     const clean = prompt.trim();
     if (!clean || generating) return;
+    trackEvent("create_project", { prompt: clean.slice(0, 160) });
     const proj = createBlankLiveProject(clean);
     const threadId = proj.threads[0].id;
     updateWorkspace((w) => ({
@@ -525,6 +538,7 @@ export default function ConsoleApp() {
             showToast("已新建子会话");
           }}
           onDeleteProject={(projectId) => {
+            trackEvent("delete_project", { projectId });
             updateWorkspace((w) => {
               const remaining = w.projects.filter((p) => p.id !== projectId);
               if (remaining.length === 0) return w;
@@ -551,7 +565,10 @@ export default function ConsoleApp() {
             setWorkspace(seed);
             showToast("已恢复默认示例");
           }}
-          onOpenReadme={() => setReadmeOpen(true)}
+          onOpenReadme={() => {
+            trackEvent("open_readme");
+            setReadmeOpen(true);
+          }}
         />
 
         {isOpsProject ? (
