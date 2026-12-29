@@ -676,9 +676,6 @@ export default function ConsoleApp() {
               </button>
             </div>
             <div className="p-5 space-y-3">
-              <p className="text-[11px] text-slate-400">
-                将从空项目出发，通过服务端实时推理接口现场生成独立 React 源码文件，绝不使用预置模板替换。
-              </p>
               <input
                 value={newProjPrompt}
                 onChange={(e) => setNewProjPrompt(e.target.value)}
