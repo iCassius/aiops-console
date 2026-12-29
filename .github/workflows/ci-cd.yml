@@ -1,4 +1,4 @@
-name: CI/CD & GitHub Pages
+name: CI Build Check
 
 on:
   push:
@@ -9,11 +9,9 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: "pages-${{ github.ref }}"
+  group: "ci-${{ github.ref }}"
   cancel-in-progress: true
 
 jobs:
@@ -35,33 +33,5 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Build static site
-        env:
-          GITHUB_PAGES: "true"
-          GITHUB_REPO_NAME: ${{ github.event.repository.name }}
+      - name: Build Next.js standalone
         run: npm run build
-
-      - name: Add .nojekyll
-        run: touch out/.nojekyll
-
-      - name: Setup Pages
-        if: github.event_name != 'pull_request'
-        uses: actions/configure-pages@v5
-
-      - name: Upload Pages artifact
-        if: github.event_name != 'pull_request'
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: out
-
-  deploy:
-    if: github.event_name != 'pull_request'
-    needs: verify-and-build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4

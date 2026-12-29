@@ -9,11 +9,10 @@ export type AppTemplateKind =
 
 export type ProjectKind = AppTemplateKind | "cluster-ops";
 
-export interface AppFiles {
-  "index.html": string;
-  "styles.css": string;
-  "app.js": string;
-}
+/** 项目来源标记：live=真实模型现场生成, sample=预置示例, simulated=前端模拟演示 */
+export type ProjectOrigin = "live" | "sample" | "simulated";
+
+export type AppFiles = Record<string, string>;
 
 export interface AppSnapshot {
   id: string;
@@ -23,6 +22,10 @@ export interface AppSnapshot {
   createdAt: string;
   files: AppFiles;
   restoredFromVersion?: number;
+  engine?: "live" | "sample";
+  model?: string;
+  latencyMs?: number;
+  totalTokens?: number;
 }
 
 export interface AppChatMessage {
@@ -31,15 +34,17 @@ export interface AppChatMessage {
   content: string;
   timestamp: string;
   snapshotVersion?: number;
+  engine?: "live" | "sample" | "error";
+  model?: string;
+  latencyMs?: number;
+  totalTokens?: number;
 }
 
 export interface ProjectThread {
   id: string;
   title: string;
   updatedAt: string;
-  /** 应用类项目的子会话消息 */
   appMessages?: AppChatMessage[];
-  /** 集群运维类项目的子会话消息 */
   opsMessages?: ChatMessage[];
 }
 
@@ -47,12 +52,11 @@ export interface WorkspaceProject {
   id: string;
   name: string;
   kind: ProjectKind;
+  origin: ProjectOrigin;
   description: string;
   updatedAt: string;
-  /** 仅应用类项目拥有版本快照 */
   currentVersion?: number;
   snapshots?: AppSnapshot[];
-  /** 项目下的多个子会话 */
   threads: ProjectThread[];
 }
 

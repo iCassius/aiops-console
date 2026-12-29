@@ -9,6 +9,7 @@ import {
   Plus,
   RotateCcw,
   Server,
+  Sparkles,
 } from "lucide-react";
 import type { WorkspaceProject } from "@/types/workspace";
 
@@ -39,8 +40,7 @@ export default function ProjectSidebar({
     setCollapsed((prev) => ({ ...prev, [id]: !prev[id] }));
 
   return (
-    <aside className="flex flex-col w-full lg:w-[258px] xl:w-[276px] shrink-0 border-b lg:border-b-0 lg:border-r border-white/[0.07] bg-[#0c0f16] max-h-[260px] lg:max-h-none lg:h-[calc(100vh-3.25rem)]">
-      {/* 顶部操作 */}
+    <aside className="flex flex-col w-full lg:w-[268px] xl:w-[286px] shrink-0 border-b lg:border-b-0 lg:border-r border-white/[0.07] bg-[#0c0f16] max-h-[260px] lg:max-h-none lg:h-[calc(100vh-3.25rem)]">
       <div className="flex items-center justify-between gap-2 px-3.5 py-3 border-b border-white/[0.06]">
         <span className="text-xs font-medium tracking-wide text-slate-300">
           Projects
@@ -48,15 +48,15 @@ export default function ProjectSidebar({
         <div className="flex items-center gap-1.5">
           <button
             onClick={onOpenNewProject}
-            title="新建项目"
-            className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs text-slate-200 border border-white/10 hover:bg-white/[0.07] transition-all active:scale-95 cursor-pointer"
+            title="新建空项目并调用实时模型现场生成"
+            className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs text-slate-100 border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/20 transition-all active:scale-95 cursor-pointer"
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="h-3.5 w-3.5 text-emerald-300" />
             新建
           </button>
           <button
             onClick={onResetWorkspace}
-            title="恢复默认样例"
+            title="恢复默认示例"
             className="rounded-md p-1.5 text-slate-400 hover:text-slate-100 hover:bg-white/[0.06] transition-all active:scale-95 cursor-pointer"
           >
             <RotateCcw className="h-3.5 w-3.5" />
@@ -64,11 +64,11 @@ export default function ProjectSidebar({
         </div>
       </div>
 
-      {/* 项目 → 子会话树 */}
       <div className="flex-1 overflow-y-auto px-2.5 py-2.5 space-y-1.5">
         {projects.map((proj) => {
           const isOpen = !collapsed[proj.id];
           const isOps = proj.kind === "cluster-ops";
+          const isLive = proj.origin === "live";
           const isActiveProj = proj.id === activeProjectId;
 
           return (
@@ -85,19 +85,29 @@ export default function ProjectSidebar({
                   className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
                 >
                   {isOpen ? (
-                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-500 transition-transform" />
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-500" />
                   ) : (
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-500 transition-transform" />
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
                   )}
                   {isOps ? (
-                    <Server className="h-4 w-4 shrink-0 text-emerald-400/90" />
+                    <Server className="h-4 w-4 shrink-0 text-amber-400/90" />
+                  ) : isLive ? (
+                    <Sparkles className="h-4 w-4 shrink-0 text-emerald-400" />
                   ) : (
                     <Folder className="h-4 w-4 shrink-0 text-slate-400" />
                   )}
                   <span className="truncate font-medium">{proj.name}</span>
-                  {isOps && activeAlerts > 0 && (
-                    <span className="ml-auto font-mono text-[11px] text-rose-300 shrink-0">
-                      {activeAlerts}
+                  {isOps ? (
+                    <span className="ml-auto font-mono text-[10px] text-amber-300/80 shrink-0">
+                      {activeAlerts > 0 ? `${activeAlerts} 告警` : "模拟"}
+                    </span>
+                  ) : isLive ? (
+                    <span className="ml-auto font-mono text-[10px] text-emerald-300 shrink-0">
+                      Live
+                    </span>
+                  ) : (
+                    <span className="ml-auto font-mono text-[10px] text-slate-500 shrink-0">
+                      示例
                     </span>
                   )}
                 </button>

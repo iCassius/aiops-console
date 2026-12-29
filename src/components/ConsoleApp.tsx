@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Loader2, X } from "lucide-react";
+import { Loader2, Sparkles, X } from "lucide-react";
 import type {
   ChaosScenario,
   ClusterState,
@@ -11,7 +11,7 @@ import type {
   OpsActionCard,
   OpsActionRequest,
 } from "@/types/cluster";
-import type { WorkspaceState } from "@/types/workspace";
+import type { AppFiles, WorkspaceState } from "@/types/workspace";
 import {
   executeOpsAction,
   loadClusterState,
@@ -20,11 +20,14 @@ import {
 } from "@/lib/client-cluster-engine";
 import { generateBrowserCopilotReply } from "@/lib/client-llm";
 import {
+  appendAppUserMessage,
+  appendLiveErrorToProject,
   appendOpsMessageToThread,
+  applyLiveGenerationToProject,
+  createBlankLiveProject,
   createNewThread,
-  createProjectFromPrompt,
   createSeedWorkspace,
-  iterateProjectInThread,
+  iterateSampleProjectInThread,
   loadWorkspaceState,
   markOpsCardExecutedInThread,
   restoreProjectVersionInThread,
@@ -51,6 +54,8 @@ export default function ConsoleApp() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("overview");
   const [copilotMode, setCopilotMode] = useState<CopilotMode>("confirm");
   const [sending, setSending] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [newProjOpen, setNewProjOpen] = useState(false);
   const [newProjPrompt, setNewProjPrompt] = useState("");
@@ -63,7 +68,7 @@ export default function ConsoleApp() {
 
   const showToast = useCallback((text: string) => {
     setToast(text);
-    setTimeout(() => setToast(null), 2600);
+    setTimeout(() => setToast(null), 3200);
   }, []);
 
   useEffect(() => {
@@ -85,14 +90,105 @@ export default function ConsoleApp() {
     return () => clearInterval(timer);
   }, [liveEnabled]);
 
-  const updateWorkspace = (updater: (prev: WorkspaceState) => WorkspaceState) => {
-    setWorkspace((prev) => {
-      if (!prev) return prev;
-      const next = updater(prev);
-      saveWorkspaceState(next);
-      return next;
-    });
-  };
+  useEffect(() => {
+    if (!generating) {
+      setElapsedSec(0);
+      return;
+    }
+    const started = Date.now();
+    const t = setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - started) / 1000));
+    }, 500);
+    return () => clearInterval(t);
+  }, [generating]);
+
+  const updateWorkspace = useCallback(
+    (updater: (prev: WorkspaceState) => WorkspaceState) => {
+      setWorkspace((prev) => {
+        if (!prev) return prev;
+        const next = updater(prev);
+        saveWorkspaceState(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  /** 调用真实服务端 /api/generate（零假降级，诚实反映生成结果与错误） */
+  const runLiveGeneration = useCallback(
+    async (
+      projectId: string,
+      threadId: string,
+      prompt: string,
+      currentFiles?: AppFiles
+    ) => {
+      setGenerating(true);
+      try {
+        const res = await fetch("/api/generate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt, currentFiles }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          error?: string;
+          summary?: string;
+          files?: AppFiles;
+          model?: string;
+          latencyMs?: number;
+          tokens?: { total?: number };
+        };
+
+        if (!res.ok || !data.ok || !data.files) {
+          const msg = data.error || `请求失败（HTTP ${res.status}）`;
+          updateWorkspace((w) => ({
+            ...w,
+            projects: w.projects.map((p) =>
+              p.id === projectId
+                ? appendLiveErrorToProject(p, threadId, msg)
+                : p
+            ),
+          }));
+          showToast(msg);
+          return;
+        }
+
+        updateWorkspace((w) => ({
+          ...w,
+          projects: w.projects.map((p) =>
+            p.id === projectId
+              ? applyLiveGenerationToProject(p, threadId, {
+                  prompt,
+                  summary: data.summary || "已生成最新源码",
+                  files: data.files!,
+                  model: data.model || "live-model",
+                  latencyMs: data.latencyMs || 0,
+                  totalTokens: data.tokens?.total || 0,
+                })
+              : p
+          ),
+        }));
+        showToast(
+          `现场生成完成（${((data.latencyMs || 0) / 1000).toFixed(1)}s）`
+        );
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : "网络异常，无法连接生成接口";
+        updateWorkspace((w) => ({
+          ...w,
+          projects: w.projects.map((p) =>
+            p.id === projectId
+              ? appendLiveErrorToProject(p, threadId, msg)
+              : p
+          ),
+        }));
+        showToast(msg);
+      } finally {
+        setGenerating(false);
+      }
+    },
+    [showToast, updateWorkspace]
+  );
 
   const handleSaveLlm = (cfg: LlmOverrideConfig) => {
     setLlmConfig(cfg);
@@ -216,18 +312,20 @@ export default function ConsoleApp() {
     });
   };
 
-  const handleCreateProject = (prompt: string) => {
+  /** 从空项目创建并直接触发真实模型现场生成 */
+  const handleCreateLiveProject = (prompt: string) => {
     const clean = prompt.trim();
-    if (!clean) return;
-    const proj = createProjectFromPrompt(clean);
+    if (!clean || generating) return;
+    const proj = createBlankLiveProject(clean);
+    const threadId = proj.threads[0].id;
     updateWorkspace((w) => ({
       projects: [proj, ...w.projects],
       activeProjectId: proj.id,
-      activeThreadId: proj.threads[0].id,
+      activeThreadId: threadId,
     }));
     setNewProjOpen(false);
     setNewProjPrompt("");
-    showToast(`已创建项目「${proj.name}」`);
+    void runLiveGeneration(proj.id, threadId, clean);
   };
 
   if (!state || !workspace) {
@@ -282,12 +380,11 @@ export default function ConsoleApp() {
       />
 
       {toast && (
-        <div className="fixed bottom-4 right-4 z-50 rounded-md border border-white/10 bg-[#171c26] px-3 py-2 text-xs text-slate-200 shadow-xl anim-modal">
+        <div className="fixed bottom-4 right-4 z-50 rounded-md border border-white/10 bg-[#171c26] px-3 py-2 text-xs text-slate-200 shadow-xl anim-modal max-w-sm">
           {toast}
         </div>
       )}
 
-      {/* 统一三栏工作台：左侧项目与子会话树 | 中间会话窗口 | 右侧工作区 */}
       <div className="flex-1 flex flex-col lg:flex-row min-h-0">
         <ProjectSidebar
           projects={workspace.projects}
@@ -323,12 +420,15 @@ export default function ConsoleApp() {
             const seed = createSeedWorkspace();
             saveWorkspaceState(seed);
             setWorkspace(seed);
-            showToast("已恢复初始样例项目");
+            showToast("已恢复默认示例");
           }}
         />
 
         {isOpsProject ? (
-          <div key={`${activeProject.id}-${activeThread.id}`} className="flex-1 flex flex-col lg:flex-row min-h-0 min-w-0 anim-panel">
+          <div
+            key={`${activeProject.id}-${activeThread.id}`}
+            className="flex-1 flex flex-col lg:flex-row min-h-0 min-w-0 anim-panel"
+          >
             <CopilotSidebar
               messages={opsMessages}
               copilotMode={copilotMode}
@@ -398,23 +498,57 @@ export default function ConsoleApp() {
             <AppStudioPane
               project={activeProject}
               thread={activeThread}
-              onIterateProject={(prompt) => {
-                updateWorkspace((w) => ({
-                  ...w,
-                  projects: w.projects.map((p) =>
-                    p.id === activeProject.id
-                      ? iterateProjectInThread(p, activeThread.id, prompt)
-                      : p
-                  ),
-                }));
-                showToast("已生成新版本快照");
+              generating={generating}
+              elapsedSec={elapsedSec}
+              onSendPrompt={(prompt) => {
+                if (activeProject.origin === "live") {
+                  const curSnap =
+                    activeProject.snapshots?.find(
+                      (s) => s.version === activeProject.currentVersion
+                    ) ||
+                    activeProject.snapshots?.[
+                      activeProject.snapshots.length - 1
+                    ];
+                  updateWorkspace((w) => ({
+                    ...w,
+                    projects: w.projects.map((p) =>
+                      p.id === activeProject.id
+                        ? appendAppUserMessage(p, activeThread.id, prompt)
+                        : p
+                    ),
+                  }));
+                  void runLiveGeneration(
+                    activeProject.id,
+                    activeThread.id,
+                    prompt,
+                    curSnap?.files
+                  );
+                } else {
+                  updateWorkspace((w) => ({
+                    ...w,
+                    projects: w.projects.map((p) =>
+                      p.id === activeProject.id
+                        ? iterateSampleProjectInThread(
+                            p,
+                            activeThread.id,
+                            prompt
+                          )
+                        : p
+                    ),
+                  }));
+                  showToast("已更新示例快照");
+                }
               }}
               onRestoreVersion={(version) => {
                 updateWorkspace((w) => ({
                   ...w,
                   projects: w.projects.map((p) =>
                     p.id === activeProject.id
-                      ? restoreProjectVersionInThread(p, activeThread.id, version)
+                      ? restoreProjectVersionInThread(
+                          p,
+                          activeThread.id,
+                          version
+                        )
                       : p
                   ),
                 }));
@@ -425,12 +559,17 @@ export default function ConsoleApp() {
         )}
       </div>
 
-      {/* 新建项目弹窗 */}
+      {/* 新建空项目（真实模型现场生成） */}
       {newProjOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 anim-fade">
           <div className="w-full max-w-md rounded-xl border border-white/10 bg-[#12161f] shadow-2xl overflow-hidden anim-modal">
             <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-3.5">
-              <h2 className="text-sm font-medium text-slate-100">新建项目</h2>
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-emerald-400" />
+                <h2 className="text-sm font-medium text-slate-100">
+                  新建项目（实时模型现场生成）
+                </h2>
+              </div>
               <button
                 onClick={() => setNewProjOpen(false)}
                 className="text-slate-500 hover:text-slate-200 cursor-pointer"
@@ -439,25 +578,27 @@ export default function ConsoleApp() {
               </button>
             </div>
             <div className="p-5 space-y-3">
+              <p className="text-[11px] text-slate-400">
+                将从空项目出发，通过服务端实时推理接口现场生成独立 React 源码文件，绝不使用预置模板替换。
+              </p>
               <input
                 value={newProjPrompt}
                 onChange={(e) => setNewProjPrompt(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") handleCreateProject(newProjPrompt);
+                  if (e.key === "Enter") handleCreateLiveProject(newProjPrompt);
                 }}
-                placeholder="输入需求，如：生成一个 2048 游戏"
-                className="w-full rounded-md border border-white/10 bg-[#0b0e14] px-3 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-white/25 outline-none"
+                placeholder="例如：生成一个可玩的 React 2048"
+                className="w-full rounded-md border border-white/10 bg-[#0b0e14] px-3 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-emerald-500/40 outline-none"
               />
               <div className="flex flex-wrap gap-1.5">
                 {[
-                  "生成一个可以玩的 2048 游戏",
-                  "生成一个任务管理应用",
-                  "做一个番茄钟计时器",
-                  "做一个 Markdown 便签",
+                  "生成一个可玩的 React 2048",
+                  "生成一个可持久化的 React 任务管理应用",
+                  "生成一个简洁的 React 番茄钟计时器",
                 ].map((tpl) => (
                   <button
                     key={tpl}
-                    onClick={() => handleCreateProject(tpl)}
+                    onClick={() => handleCreateLiveProject(tpl)}
                     className="rounded-md border border-white/10 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-white/[0.06] cursor-pointer"
                   >
                     {tpl}
@@ -473,11 +614,11 @@ export default function ConsoleApp() {
                 取消
               </button>
               <button
-                disabled={!newProjPrompt.trim()}
-                onClick={() => handleCreateProject(newProjPrompt)}
-                className="rounded-md bg-slate-100 px-3.5 py-1.5 text-xs font-medium text-slate-900 hover:bg-white disabled:opacity-40 cursor-pointer"
+                disabled={!newProjPrompt.trim() || generating}
+                onClick={() => handleCreateLiveProject(newProjPrompt)}
+                className="rounded-md bg-emerald-500 px-3.5 py-1.5 text-xs font-medium text-emerald-950 hover:bg-emerald-400 disabled:opacity-40 cursor-pointer"
               >
-                创建
+                创建并生成
               </button>
             </div>
           </div>
