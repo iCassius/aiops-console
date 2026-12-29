@@ -11,6 +11,7 @@ import {
   RotateCcw,
   Server,
   Sparkles,
+  Trash2,
 } from "lucide-react";
 import type { WorkspaceProject } from "@/types/workspace";
 
@@ -21,6 +22,7 @@ interface ProjectSidebarProps {
   activeAlerts: number;
   onSelectThread: (projectId: string, threadId: string) => void;
   onCreateThread: (projectId: string) => void;
+  onDeleteProject: (projectId: string) => void;
   onOpenNewProject: () => void;
   onResetWorkspace: () => void;
   onOpenReadme: () => void;
@@ -33,6 +35,7 @@ export default function ProjectSidebar({
   activeAlerts,
   onSelectThread,
   onCreateThread,
+  onDeleteProject,
   onOpenNewProject,
   onResetWorkspace,
   onOpenReadme,
@@ -121,6 +124,15 @@ export default function ProjectSidebar({
                 >
                   <Plus className="h-3.5 w-3.5" />
                 </button>
+                {projects.length > 1 && (
+                  <button
+                    onClick={() => onDeleteProject(proj.id)}
+                    title={`删除项目「${proj.name}」`}
+                    className="opacity-65 lg:opacity-0 lg:group-hover:opacity-100 rounded p-1 text-slate-400 hover:text-rose-300 hover:bg-rose-500/15 transition-opacity cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
 
               {isOpen && (

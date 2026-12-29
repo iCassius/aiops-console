@@ -16,7 +16,7 @@ import {
   detectTemplateKind,
 } from "./app-templates";
 
-const STORAGE_KEY = "demo-platform-workspace-v4";
+const STORAGE_KEY = "demo-platform-workspace-v5";
 
 function uid(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;

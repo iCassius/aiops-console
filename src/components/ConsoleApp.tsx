@@ -513,6 +513,26 @@ export default function ConsoleApp() {
             });
             showToast("已新建子会话");
           }}
+          onDeleteProject={(projectId) => {
+            updateWorkspace((w) => {
+              const remaining = w.projects.filter((p) => p.id !== projectId);
+              if (remaining.length === 0) return w;
+              const nextActiveProj =
+                w.activeProjectId === projectId
+                  ? remaining[0]
+                  : remaining.find((p) => p.id === w.activeProjectId) || remaining[0];
+              const nextActiveThread =
+                w.activeProjectId === projectId
+                  ? nextActiveProj.threads[0].id
+                  : w.activeThreadId;
+              return {
+                projects: remaining,
+                activeProjectId: nextActiveProj.id,
+                activeThreadId: nextActiveThread,
+              };
+            });
+            showToast("已删除项目");
+          }}
           onOpenNewProject={() => setNewProjOpen(true)}
           onResetWorkspace={() => {
             const seed = createSeedWorkspace();
