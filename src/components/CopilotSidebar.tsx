@@ -97,7 +97,7 @@ export default function CopilotSidebar({
   };
 
   return (
-    <aside className="flex flex-col h-[420px] lg:h-[calc(100vh-3.25rem)] w-full lg:w-[360px] xl:w-[380px] shrink-0 border-b lg:border-b-0 lg:border-r border-white/[0.07] bg-[#0e1118]">
+    <aside className="flex flex-col h-[360px] lg:h-full w-full lg:w-[356px] xl:w-[380px] shrink-0 border-b lg:border-b-0 lg:border-r border-white/[0.07] bg-[#0e1118] overflow-hidden">
       {/* 头部 */}
       <div className="flex items-center justify-between gap-2 border-b border-white/[0.07] px-4 py-3">
         <div>

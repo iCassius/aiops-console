@@ -128,6 +128,7 @@ export async function POST(req: NextRequest) {
       let promptTokens = 0;
       let completionTokens = 0;
       let totalTokens = 0;
+      let pendingDelta = "";
       let lastPushAt = 0;
 
       const send = (obj: Record<string, unknown>) => {
@@ -138,13 +139,29 @@ export async function POST(req: NextRequest) {
         }
       };
 
-      const heartbeat = setInterval(() => {
+      const flushDelta = () => {
+        if (!pendingDelta) return;
+        const text = pendingDelta;
+        pendingDelta = "";
         send({
-          type: "progress",
+          type: "delta",
+          text,
           chars: fullText.length,
           elapsedMs: Date.now() - startedAt,
         });
-      }, 4000);
+      };
+
+      const heartbeat = setInterval(() => {
+        if (pendingDelta) {
+          flushDelta();
+        } else {
+          send({
+            type: "progress",
+            chars: fullText.length,
+            elapsedMs: Date.now() - startedAt,
+          });
+        }
+      }, 2500);
 
       // 立即返回首字节
       send({ type: "start", model, remainingToday: slot.remainingToday });
@@ -206,14 +223,11 @@ export async function POST(req: NextRequest) {
               const delta = chunk.choices?.[0]?.delta?.content;
               if (delta) {
                 fullText += delta;
+                pendingDelta += delta;
                 const now = Date.now();
-                if (now - lastPushAt >= 900) {
+                if (now - lastPushAt >= 160) {
                   lastPushAt = now;
-                  send({
-                    type: "progress",
-                    chars: fullText.length,
-                    elapsedMs: now - startedAt,
-                  });
+                  flushDelta();
                 }
               }
               if (chunk.usage) {
@@ -226,6 +240,7 @@ export async function POST(req: NextRequest) {
             }
           }
         }
+        flushDelta();
 
         const latencyMs = Date.now() - startedAt;
         const parsed = parseGeneratedOutput(fullText);

@@ -44,6 +44,7 @@ import AuditPanel from "./AuditPanel";
 import CopilotSidebar from "./CopilotSidebar";
 import AppStudioPane from "./AppStudioPane";
 import SettingsModal from "./SettingsModal";
+import ReadmeModal from "./ReadmeModal";
 
 type ActiveTab = "overview" | "alerts" | "audit";
 
@@ -57,7 +58,9 @@ export default function ConsoleApp() {
   const [generating, setGenerating] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [streamChars, setStreamChars] = useState(0);
+  const [streamText, setStreamText] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [readmeOpen, setReadmeOpen] = useState(false);
   const [newProjOpen, setNewProjOpen] = useState(false);
   const [newProjPrompt, setNewProjPrompt] = useState("");
   const [llmConfig, setLlmConfig] = useState<LlmOverrideConfig>({
@@ -115,7 +118,7 @@ export default function ConsoleApp() {
     []
   );
 
-  /** 调用真实服务端 /api/generate（NDJSON 流式接收，避免 CDN 554 首字节超时） */
+  /** 调用真实服务端 /api/generate（兼容任意 Content-Type 的 NDJSON 流式解析） */
   const runLiveGeneration = useCallback(
     async (
       projectId: string,
@@ -125,6 +128,7 @@ export default function ConsoleApp() {
     ) => {
       setGenerating(true);
       setStreamChars(0);
+      setStreamText("");
       try {
         const res = await fetch("/api/generate", {
           method: "POST",
@@ -132,10 +136,15 @@ export default function ConsoleApp() {
           body: JSON.stringify({ prompt, currentFiles }),
         });
 
-        const contentType = res.headers.get("content-type") || "";
-        if (!res.ok || !contentType.includes("ndjson") || !res.body) {
-          const data = (await res.json().catch(() => ({}))) as { error?: string };
-          const msg = data.error || `请求失败（HTTP ${res.status}）`;
+        if (!res.ok) {
+          const rawErr = await res.text().catch(() => "");
+          let msg = `请求失败（HTTP ${res.status}）`;
+          try {
+            const parsed = JSON.parse(rawErr) as { error?: string };
+            if (parsed?.error) msg = parsed.error;
+          } catch {
+            if (rawErr.trim()) msg = rawErr.slice(0, 180);
+          }
           updateWorkspace((w) => ({
             ...w,
             projects: w.projects.map((p) =>
@@ -148,69 +157,100 @@ export default function ConsoleApp() {
           return;
         }
 
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
+        const handleEvent = (line: string) => {
+          const trimmed = line.trim();
+          if (!trimmed) return false;
+          const evt = JSON.parse(trimmed) as {
+            type?: string;
+            text?: string;
+            chars?: number;
+            error?: string;
+            summary?: string;
+            files?: AppFiles;
+            model?: string;
+            latencyMs?: number;
+            tokens?: { total?: number };
+          };
+          if (evt.type === "delta" && typeof evt.text === "string") {
+            setStreamText((prev) => prev + evt.text);
+            if (typeof evt.chars === "number") setStreamChars(evt.chars);
+            return false;
+          }
+          if (evt.type === "progress" && typeof evt.chars === "number") {
+            setStreamChars(evt.chars);
+            return false;
+          }
+          if (evt.type === "error") {
+            const msg = evt.error || "生成失败";
+            updateWorkspace((w) => ({
+              ...w,
+              projects: w.projects.map((p) =>
+                p.id === projectId
+                  ? appendLiveErrorToProject(p, threadId, msg)
+                  : p
+              ),
+            }));
+            showToast(msg);
+            return true;
+          }
+          if (evt.type === "done" && evt.files) {
+            updateWorkspace((w) => ({
+              ...w,
+              projects: w.projects.map((p) =>
+                p.id === projectId
+                  ? applyLiveGenerationToProject(p, threadId, {
+                      prompt,
+                      summary: evt.summary || "已生成最新源码",
+                      files: evt.files!,
+                      model: evt.model || "live-model",
+                      latencyMs: evt.latencyMs || 0,
+                      totalTokens: evt.tokens?.total || 0,
+                    })
+                  : p
+              ),
+            }));
+            showToast(
+              `现场生成完成（${((evt.latencyMs || 0) / 1000).toFixed(1)}s）`
+            );
+            return true;
+          }
+          return false;
+        };
+
         let finished = false;
+        if (res.body) {
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
 
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split("\n");
-          buffer = lines.pop() || "";
-
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed) continue;
-            try {
-              const evt = JSON.parse(trimmed) as {
-                type?: string;
-                chars?: number;
-                error?: string;
-                summary?: string;
-                files?: AppFiles;
-                model?: string;
-                latencyMs?: number;
-                tokens?: { total?: number };
-              };
-              if (evt.type === "progress" && typeof evt.chars === "number") {
-                setStreamChars(evt.chars);
-              } else if (evt.type === "error") {
-                finished = true;
-                const msg = evt.error || "生成失败";
-                updateWorkspace((w) => ({
-                  ...w,
-                  projects: w.projects.map((p) =>
-                    p.id === projectId
-                      ? appendLiveErrorToProject(p, threadId, msg)
-                      : p
-                  ),
-                }));
-                showToast(msg);
-              } else if (evt.type === "done" && evt.files) {
-                finished = true;
-                updateWorkspace((w) => ({
-                  ...w,
-                  projects: w.projects.map((p) =>
-                    p.id === projectId
-                      ? applyLiveGenerationToProject(p, threadId, {
-                          prompt,
-                          summary: evt.summary || "已生成最新源码",
-                          files: evt.files!,
-                          model: evt.model || "live-model",
-                          latencyMs: evt.latencyMs || 0,
-                          totalTokens: evt.tokens?.total || 0,
-                        })
-                      : p
-                  ),
-                }));
-                showToast(
-                  `现场生成完成（${((evt.latencyMs || 0) / 1000).toFixed(1)}s）`
-                );
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split(/\r?\n/);
+            buffer = lines.pop() || "";
+            for (const line of lines) {
+              try {
+                if (handleEvent(line)) finished = true;
+              } catch {
+                // ignore non-json fragment
               }
+            }
+          }
+          if (buffer.trim()) {
+            try {
+              if (handleEvent(buffer)) finished = true;
             } catch {
-              // ignore single malformed line
+              // ignore tail fragment
+            }
+          }
+        } else {
+          const fullText = await res.text();
+          for (const line of fullText.split(/\r?\n/)) {
+            try {
+              if (handleEvent(line)) finished = true;
+            } catch {
+              // ignore
             }
           }
         }
@@ -242,6 +282,7 @@ export default function ConsoleApp() {
       } finally {
         setGenerating(false);
         setStreamChars(0);
+        setStreamText("");
       }
     },
     [showToast, updateWorkspace]
@@ -422,7 +463,7 @@ export default function ConsoleApp() {
   const llmModel = llmConfig.model || "gpt-4o-mini";
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#0b0e14]">
+    <div className="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-[#0b0e14]">
       <TopBar
         projectName={activeProject.name}
         threadTitle={activeThread.title}
@@ -442,7 +483,7 @@ export default function ConsoleApp() {
         </div>
       )}
 
-      <div className="flex-1 flex flex-col lg:flex-row min-h-0">
+      <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
         <ProjectSidebar
           projects={workspace.projects}
           activeProjectId={activeProject.id}
@@ -479,13 +520,11 @@ export default function ConsoleApp() {
             setWorkspace(seed);
             showToast("已恢复默认示例");
           }}
+          onOpenReadme={() => setReadmeOpen(true)}
         />
 
         {isOpsProject ? (
-          <div
-            key={`${activeProject.id}-${activeThread.id}`}
-            className="flex-1 flex flex-col lg:flex-row min-h-0 min-w-0 anim-panel"
-          >
+          <div className="flex-1 flex flex-col lg:flex-row h-full min-h-0 min-w-0 overflow-hidden anim-fade">
             <CopilotSidebar
               messages={opsMessages}
               copilotMode={copilotMode}
@@ -551,13 +590,14 @@ export default function ConsoleApp() {
             </main>
           </div>
         ) : (
-          <div key={activeProject.id} className="flex-1 flex min-h-0 min-w-0 anim-panel">
+          <div className="flex-1 flex h-full min-h-0 min-w-0 overflow-hidden anim-fade">
             <AppStudioPane
               project={activeProject}
               thread={activeThread}
               generating={generating}
               elapsedSec={elapsedSec}
               streamChars={streamChars}
+              streamText={streamText}
               onSendPrompt={(prompt) => {
                 if (activeProject.origin === "live") {
                   const curSnap =
@@ -689,6 +729,7 @@ export default function ConsoleApp() {
         config={llmConfig}
         onSave={handleSaveLlm}
       />
+      <ReadmeModal open={readmeOpen} onClose={() => setReadmeOpen(false)} />
     </div>
   );
 }

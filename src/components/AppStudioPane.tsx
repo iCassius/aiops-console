@@ -24,6 +24,7 @@ interface AppStudioPaneProps {
   generating: boolean;
   elapsedSec: number;
   streamChars?: number;
+  streamText?: string;
   onSendPrompt: (prompt: string) => void;
   onRestoreVersion: (version: number) => void;
 }
@@ -59,6 +60,7 @@ export default function AppStudioPane({
   generating,
   elapsedSec,
   streamChars = 0,
+  streamText = "",
   onSendPrompt,
   onRestoreVersion,
 }: AppStudioPaneProps) {
@@ -70,6 +72,7 @@ export default function AppStudioPane({
   const [reloadKey, setReloadKey] = useState(0);
   const [previewErr, setPreviewErr] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const streamBoxRef = useRef<HTMLPreElement>(null);
 
   const snapshots = project.snapshots || [];
   const currentVersion = project.currentVersion || 0;
@@ -123,8 +126,14 @@ export default function AppStudioPane({
   }, []);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length, thread.id, generating]);
+    endRef.current?.scrollIntoView({ block: "end" });
+  }, [messages.length, thread.id]);
+
+  useEffect(() => {
+    if (streamBoxRef.current) {
+      streamBoxRef.current.scrollTop = streamBoxRef.current.scrollHeight;
+    }
+  }, [streamText]);
 
   const quickChips = useMemo(() => {
     if (isLive) {
@@ -159,10 +168,10 @@ export default function AppStudioPane({
   };
 
   return (
-    <div className="flex-1 flex flex-col lg:flex-row min-h-0 min-w-0">
-      {/* 中间：当前子会话聊天区 */}
-      <section className="flex flex-col h-[380px] lg:h-[calc(100vh-3.25rem)] w-full lg:w-[352px] xl:w-[376px] shrink-0 border-b lg:border-b-0 lg:border-r border-white/[0.07] bg-[#0e1118]">
-        <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-2.5 gap-2">
+    <div className="flex-1 flex flex-col lg:flex-row h-full min-h-0 min-w-0 overflow-hidden">
+      {/* 中间：当前子会话聊天区（固定高度，切换零抖动） */}
+      <section className="flex flex-col h-[360px] lg:h-full w-full lg:w-[356px] xl:w-[380px] shrink-0 border-b lg:border-b-0 lg:border-r border-white/[0.07] bg-[#0e1118] overflow-hidden">
+        <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-2.5 gap-2 shrink-0">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-xs font-medium text-slate-100 truncate">
               {isLive && <Sparkles className="h-3.5 w-3.5 text-emerald-400 shrink-0" />}
@@ -171,21 +180,21 @@ export default function AppStudioPane({
             <div className="text-[11px] text-slate-500">
               {isLive
                 ? currentVersion > 0
-                  ? `Live 生成 · 当前 v${currentVersion}`
+                  ? `Live 实时生成 · 当前 v${currentVersion}`
                   : "Live 空项目 · 等待生成"
                 : `预置示例 · 当前 v${currentVersion}`}
             </div>
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3" key={thread.id}>
+        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 min-h-0">
           {messages.map((msg) => {
             const isUser = msg.role === "user";
             const isErr = msg.engine === "error";
             return (
               <div
                 key={msg.id}
-                className={`flex flex-col anim-msg ${isUser ? "items-end" : "items-start"}`}
+                className={`flex flex-col anim-fade ${isUser ? "items-end" : "items-start"}`}
               >
                 <div
                   className={`rounded-lg px-3 py-2 text-xs max-w-[94%] leading-relaxed ${
@@ -221,10 +230,10 @@ export default function AppStudioPane({
           })}
 
           {generating && (
-            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/[0.07] px-3 py-2.5 text-xs text-emerald-200 flex items-center gap-2 anim-msg">
+            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/[0.06] px-3 py-2 text-xs text-emerald-200 flex items-center gap-2 shrink-0">
               <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
               <span>
-                正在实时生成源码...{" "}
+                正在流式生成代码 ·{" "}
                 <span className="font-mono">
                   {elapsedSec}s{streamChars > 0 ? ` · ${streamChars.toLocaleString()} chars` : ""}
                 </span>
@@ -234,7 +243,7 @@ export default function AppStudioPane({
           <div ref={endRef} />
         </div>
 
-        <div className="border-t border-white/[0.07] p-3 space-y-2">
+        <div className="border-t border-white/[0.07] p-3 space-y-2 shrink-0">
           <div className="flex flex-wrap gap-1.5">
             {quickChips.map((chip) => (
               <button
@@ -272,9 +281,9 @@ export default function AppStudioPane({
         </div>
       </section>
 
-      {/* 右侧：预览 / 代码 / 版本历史 */}
-      <main className="flex-1 flex flex-col min-w-0 bg-[#0b0e14]">
-        <div className="flex items-center justify-between gap-2 border-b border-white/[0.07] px-4 py-2">
+      {/* 右侧：实时流式代码 / 预览 / 代码 / 版本历史 */}
+      <main className="flex-1 flex flex-col h-full min-h-0 min-w-0 bg-[#0b0e14] overflow-hidden">
+        <div className="flex items-center justify-between gap-2 border-b border-white/[0.07] px-4 py-2 shrink-0">
           <div className="flex items-center gap-4">
             {(
               [
@@ -307,7 +316,7 @@ export default function AppStudioPane({
                 {isReact ? "React · " : ""}v{currentVersion}
               </span>
             )}
-            {tab === "preview" && currentSnap && (
+            {tab === "preview" && currentSnap && !generating && (
               <>
                 <button
                   onClick={() => setViewport("desktop")}
@@ -343,153 +352,159 @@ export default function AppStudioPane({
           </div>
         </div>
 
-        {previewErr && tab === "preview" && (
-          <div className="mx-4 mt-3 flex items-center justify-between gap-2 rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs text-rose-200">
-            <div className="flex items-center gap-2 min-w-0">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
-              <span className="truncate">预览报错：{previewErr}</span>
+        {/* 流式生成期间：实时展示模型正在吐出的真实源码内容 */}
+        {generating ? (
+          <div className="flex-1 flex flex-col min-h-0 p-4 bg-[#090c11] overflow-hidden">
+            <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-white/[0.07] shrink-0">
+              <div className="flex items-center gap-2 text-xs text-emerald-300">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span>模型实时流式输出中（完成后自动解析独立文件并渲染预览）</span>
+              </div>
+              <span className="font-mono text-[11px] text-slate-400">
+                {elapsedSec}s · {streamChars.toLocaleString()} chars
+              </span>
             </div>
-            {isLive && (
-              <button
-                disabled={generating}
-                onClick={() =>
-                  onSendPrompt(`修复当前预览运行报错：\n${previewErr.slice(0, 600)}`)
-                }
-                className="shrink-0 rounded border border-rose-400/40 bg-rose-500/20 px-2.5 py-1 text-[11px] text-rose-100 hover:bg-rose-500/30 cursor-pointer"
-              >
-                让模型修复
-              </button>
-            )}
-          </div>
-        )}
-
-        {!currentSnap ? (
-          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-400 gap-3 anim-panel">
-            {generating ? (
-              <>
-                <Loader2 className="h-7 w-7 animate-spin text-emerald-400" />
-                <div className="text-sm text-slate-200">
-                  正在由实时模型现场生成独立 React 源码...
-                </div>
-                <div className="font-mono text-xs text-slate-500">
-                  已耗时 {elapsedSec}s
-                  {streamChars > 0 ? ` · 已流式接收 ${streamChars.toLocaleString()} 字符` : ""}
-                  （完成后自动渲染预览）
-                </div>
-              </>
-            ) : (
-              <>
-                <Sparkles className="h-7 w-7 text-slate-600" />
-                <div className="text-sm text-slate-300">尚无生成产物</div>
-                <div className="text-xs text-slate-500 max-w-sm">
-                  在左侧输入需求并发送，后端将通过实时模型生成独立的源码文件并在本区域渲染预览。
-                </div>
-              </>
-            )}
+            <pre
+              ref={streamBoxRef}
+              className="flex-1 overflow-auto pt-3 font-mono text-xs leading-relaxed text-slate-300 whitespace-pre-wrap break-words"
+            >
+              {streamText || "等待模型返回首个 Token..."}
+            </pre>
           </div>
         ) : (
           <>
-            {tab === "preview" && (
-              <div className="flex-1 flex justify-center overflow-auto p-3 lg:p-4 bg-[#090c11] anim-panel">
-                <iframe
-                  key={`${project.id}-${currentVersion}-${reloadKey}`}
-                  srcDoc={srcDoc}
-                  title={project.name}
-                  sandbox="allow-scripts allow-forms allow-modals allow-same-origin"
-                  className={`h-[calc(100vh-8rem)] min-h-[540px] rounded-xl border border-white/[0.08] bg-[#0b0e14] transition-all duration-200 ${
-                    viewport === "mobile" ? "w-[390px]" : "w-full"
-                  }`}
-                />
-              </div>
-            )}
-
-            {tab === "code" && (
-              <div className="flex-1 flex flex-col min-h-0 anim-panel">
-                <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-2 bg-[#0e1118] gap-2 overflow-x-auto">
-                  <div className="flex items-center gap-1.5">
-                    {fileKeys.map((fk) => (
-                      <button
-                        key={fk}
-                        onClick={() => setSelectedFile(fk)}
-                        className={`rounded px-2.5 py-1 font-mono text-[11px] whitespace-nowrap cursor-pointer ${
-                          selectedFile === fk
-                            ? "bg-white/[0.1] text-slate-100"
-                            : "text-slate-500 hover:text-slate-300"
-                        }`}
-                      >
-                        {fk}
-                      </button>
-                    ))}
-                  </div>
+            {previewErr && tab === "preview" && (
+              <div className="mx-4 mt-3 flex items-center justify-between gap-2 rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs text-rose-200 shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+                  <span className="truncate">预览报错：{previewErr}</span>
+                </div>
+                {isLive && (
                   <button
-                    onClick={handleCopy}
-                    className="shrink-0 inline-flex items-center gap-1 rounded border border-white/10 px-2 py-1 text-[11px] text-slate-300 hover:bg-white/[0.05] cursor-pointer"
+                    onClick={() =>
+                      onSendPrompt(`修复当前预览运行报错：\n${previewErr.slice(0, 600)}`)
+                    }
+                    className="shrink-0 rounded border border-rose-400/40 bg-rose-500/20 px-2.5 py-1 text-[11px] text-rose-100 hover:bg-rose-500/30 cursor-pointer"
                   >
-                    {copied ? (
-                      <Check className="h-3 w-3 text-emerald-400" />
-                    ) : (
-                      <Copy className="h-3 w-3" />
-                    )}
-                    {copied ? "已复制" : "复制"}
+                    让模型修复
                   </button>
-                </div>
-                <pre className="flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed text-slate-300 bg-[#0b0e14]">
-                  {selectedFile ? currentSnap.files[selectedFile] : ""}
-                </pre>
+                )}
               </div>
             )}
 
-            {tab === "history" && (
-              <div className="flex-1 overflow-y-auto p-4 anim-panel">
-                <div className="max-w-3xl space-y-2.5">
-                  {[...snapshots].reverse().map((snap) => {
-                    const isCurrent = snap.version === currentVersion;
-                    return (
-                      <div
-                        key={snap.id}
-                        className="rounded-lg border border-white/[0.07] bg-[#12161f] px-4 py-3 flex items-center justify-between gap-3"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono text-xs font-medium text-slate-100">
-                              v{snap.version}
-                            </span>
-                            <span className="text-xs text-slate-300 truncate">
-                              {snap.label}
-                            </span>
-                            {snap.engine === "live" && (
-                              <span className="font-mono text-[10px] text-emerald-300">
-                                Live
-                              </span>
-                            )}
-                            {isCurrent && (
-                              <span className="text-[10px] text-sky-300">当前</span>
-                            )}
-                          </div>
-                          <div className="mt-1 text-[11px] text-slate-500 truncate">
-                            {snap.prompt} ·{" "}
-                            {new Date(snap.createdAt).toLocaleString("zh-CN", {
-                              hour12: false,
-                            })}
-                          </div>
-                        </div>
-
-                        {!isCurrent && (
-                          <button
-                            onClick={() => {
-                              onRestoreVersion(snap.version);
-                              setTab("preview");
-                            }}
-                            className="shrink-0 rounded-md border border-white/10 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-white/[0.06] cursor-pointer"
-                          >
-                            恢复此版本
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
+            {!currentSnap ? (
+              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-400 gap-3">
+                <Sparkles className="h-7 w-7 text-slate-600" />
+                <div className="text-sm text-slate-300">尚无生成产物</div>
+                <div className="text-xs text-slate-500 max-w-sm">
+                  在左侧输入需求并发送，后端将实时流式输出独立源码文件并在本区域渲染预览。
                 </div>
               </div>
+            ) : (
+              <>
+                {tab === "preview" && (
+                  <div className="flex-1 flex justify-center items-stretch overflow-hidden p-3 lg:p-4 bg-[#090c11] min-h-0">
+                    <iframe
+                      key={`${project.id}-${currentVersion}-${reloadKey}`}
+                      srcDoc={srcDoc}
+                      title={project.name}
+                      sandbox="allow-scripts allow-forms allow-modals allow-same-origin"
+                      className={`h-full rounded-xl border border-white/[0.08] bg-[#0b0e14] transition-[width] duration-200 ${
+                        viewport === "mobile" ? "w-[390px]" : "w-full"
+                      }`}
+                    />
+                  </div>
+                )}
+
+                {tab === "code" && (
+                  <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+                    <div className="flex items-center justify-between border-b border-white/[0.07] px-4 py-2 bg-[#0e1118] gap-2 overflow-x-auto shrink-0">
+                      <div className="flex items-center gap-1.5">
+                        {fileKeys.map((fk) => (
+                          <button
+                            key={fk}
+                            onClick={() => setSelectedFile(fk)}
+                            className={`rounded px-2.5 py-1 font-mono text-[11px] whitespace-nowrap cursor-pointer ${
+                              selectedFile === fk
+                                ? "bg-white/[0.1] text-slate-100"
+                                : "text-slate-500 hover:text-slate-300"
+                            }`}
+                          >
+                            {fk}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        onClick={handleCopy}
+                        className="shrink-0 inline-flex items-center gap-1 rounded border border-white/10 px-2 py-1 text-[11px] text-slate-300 hover:bg-white/[0.05] cursor-pointer"
+                      >
+                        {copied ? (
+                          <Check className="h-3 w-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        {copied ? "已复制" : "复制"}
+                      </button>
+                    </div>
+                    <pre className="flex-1 overflow-auto p-4 font-mono text-xs leading-relaxed text-slate-300 bg-[#0b0e14]">
+                      {selectedFile ? currentSnap.files[selectedFile] : ""}
+                    </pre>
+                  </div>
+                )}
+
+                {tab === "history" && (
+                  <div className="flex-1 overflow-y-auto p-4 min-h-0">
+                    <div className="max-w-3xl space-y-2.5">
+                      {[...snapshots].reverse().map((snap) => {
+                        const isCurrent = snap.version === currentVersion;
+                        return (
+                          <div
+                            key={snap.id}
+                            className="rounded-lg border border-white/[0.07] bg-[#12161f] px-4 py-3 flex items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono text-xs font-medium text-slate-100">
+                                  v{snap.version}
+                                </span>
+                                <span className="text-xs text-slate-300 truncate">
+                                  {snap.label}
+                                </span>
+                                {snap.engine === "live" && (
+                                  <span className="font-mono text-[10px] text-emerald-300">
+                                    Live
+                                  </span>
+                                )}
+                                {isCurrent && (
+                                  <span className="text-[10px] text-sky-300">当前</span>
+                                )}
+                              </div>
+                              <div className="mt-1 text-[11px] text-slate-500 truncate">
+                                {snap.prompt} ·{" "}
+                                {new Date(snap.createdAt).toLocaleString("zh-CN", {
+                                  hour12: false,
+                                })}
+                              </div>
+                            </div>
+
+                            {!isCurrent && (
+                              <button
+                                onClick={() => {
+                                  onRestoreVersion(snap.version);
+                                  setTab("preview");
+                                }}
+                                className="shrink-0 rounded-md border border-white/10 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-white/[0.06] cursor-pointer"
+                              >
+                                恢复此版本
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </>
             )}
           </>
         )}
