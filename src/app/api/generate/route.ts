@@ -90,6 +90,7 @@ async function callUpstreamStream(params: {
   messages: Array<{ role: "system" | "user" | "assistant"; content: string }>;
   maxTokens: number;
   temperature: number;
+  frequencyPenalty?: number;
   signal: AbortSignal;
   onDelta?: (delta: string) => void;
 }): Promise<{
@@ -106,6 +107,9 @@ async function callUpstreamStream(params: {
     body: JSON.stringify({
       model: params.model,
       temperature: params.temperature,
+      ...(typeof params.frequencyPenalty === "number"
+        ? { frequency_penalty: params.frequencyPenalty }
+        : {}),
       max_tokens: params.maxTokens,
       stream: true,
       stream_options: { include_usage: true },
@@ -400,7 +404,8 @@ ${contextBlocks ? `\n相关文件上下文（请严格保持导出函数名、im
               { role: "user", content: fileUserPrompt },
             ],
             maxTokens: perFileMaxTokens,
-            temperature: 0.2,
+            temperature: 0.3,
+            frequencyPenalty: 0.15,
             signal: abortCtrl.signal,
             onDelta: pushText,
           });
