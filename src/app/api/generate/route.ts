@@ -119,6 +119,7 @@ export async function POST(req: NextRequest) {
       const abortCtrl = new AbortController();
       const timeoutTimer = setTimeout(() => abortCtrl.abort(), timeoutMs);
       let fullText = "";
+      let finishReason = "";
       let promptTokens = 0;
       let completionTokens = 0;
       let totalTokens = 0;
@@ -221,13 +222,19 @@ export async function POST(req: NextRequest) {
             if (!payload || payload === "[DONE]") continue;
             try {
               const chunk = JSON.parse(payload) as {
-                choices?: Array<{ delta?: { content?: string } }>;
+                choices?: Array<{
+                  delta?: { content?: string };
+                  finish_reason?: string | null;
+                }>;
                 usage?: {
                   prompt_tokens?: number;
                   completion_tokens?: number;
                   total_tokens?: number;
                 };
               };
+              if (chunk.choices?.[0]?.finish_reason) {
+                finishReason = chunk.choices[0].finish_reason;
+              }
               const delta = chunk.choices?.[0]?.delta?.content;
               if (delta) {
                 fullText += delta;
@@ -253,17 +260,26 @@ export async function POST(req: NextRequest) {
         const latencyMs = Date.now() - startedAt;
         const parsed = parseGeneratedOutput(fullText);
 
-        if (Object.keys(parsed.files).length === 0) {
+        const fileKeys = Object.keys(parsed.files);
+        const hasEntryFile = fileKeys.some(
+          (k) => /\.(jsx|tsx)$/i.test(k) || k.endsWith(".html")
+        );
+        if (fileKeys.length === 0 || !hasEntryFile) {
           appendServerAudit("generate_error", {
             ip,
             latencyMs,
-            reason: "empty_parsed_files",
+            finishReason,
+            files: fileKeys,
+            reason: fileKeys.length === 0 ? "empty_parsed_files" : "missing_entry_jsx",
             rawChars: fullText.length,
           });
           send({
             type: "error",
             ok: false,
-            error: "模型已响应，但未按多文件 XML 协议输出有效源码，请重试或换一种描述方式。",
+            error:
+              finishReason === "length"
+                ? `模型输出达到长度上限被截断（仅解析到：${fileKeys.join("、") || "无"}），请重试或简化描述。`
+                : `模型返回不完整（缺少 src/App.jsx 入口文件，仅解析到：${fileKeys.join("、") || "无"}），请重试。`,
             latencyMs,
           });
           return;
