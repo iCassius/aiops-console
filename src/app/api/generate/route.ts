@@ -111,6 +111,7 @@ async function callUpstreamStream(params: {
         ? { frequency_penalty: params.frequencyPenalty }
         : {}),
       max_tokens: params.maxTokens,
+      chat_template_kwargs: { enable_thinking: false },
       stream: true,
       stream_options: { include_usage: true },
       messages: params.messages,
