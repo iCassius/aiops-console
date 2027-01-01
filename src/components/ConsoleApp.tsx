@@ -60,6 +60,9 @@ export default function ConsoleApp() {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [streamChars, setStreamChars] = useState(0);
   const [streamText, setStreamText] = useState("");
+  const [planSteps, setPlanSteps] = useState<
+    Array<{ path: string; status: "pending" | "active" | "done" }>
+  >([]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [readmeOpen, setReadmeOpen] = useState(false);
   const [newProjOpen, setNewProjOpen] = useState(false);
@@ -142,6 +145,7 @@ export default function ConsoleApp() {
       setGenerating(true);
       setStreamChars(0);
       setStreamText("");
+      setPlanSteps([]);
       try {
         const res = await fetch("/api/generate", {
           method: "POST",
@@ -183,14 +187,35 @@ export default function ConsoleApp() {
           const evt = JSON.parse(trimmed) as {
             type?: string;
             text?: string;
+            path?: string;
             chars?: number;
             error?: string;
             summary?: string;
-            files?: AppFiles;
+            files?: AppFiles | string[];
             model?: string;
             latencyMs?: number;
             tokens?: { total?: number };
           };
+          if (evt.type === "plan" && Array.isArray(evt.files)) {
+            setPlanSteps(evt.files.map((p) => ({ path: p, status: "pending" })));
+            return false;
+          }
+          if (evt.type === "file_start" && evt.path) {
+            setPlanSteps((prev) =>
+              prev.map((s) =>
+                s.path === evt.path ? { ...s, status: "active" } : s
+              )
+            );
+            return false;
+          }
+          if (evt.type === "file_done" && evt.path) {
+            setPlanSteps((prev) =>
+              prev.map((s) =>
+                s.path === evt.path ? { ...s, status: "done" } : s
+              )
+            );
+            return false;
+          }
           if (evt.type === "delta" && typeof evt.text === "string") {
             setStreamText((prev) => prev + evt.text);
             if (typeof evt.chars === "number") setStreamChars(evt.chars);
@@ -213,7 +238,8 @@ export default function ConsoleApp() {
             showToast(msg);
             return true;
           }
-          if (evt.type === "done" && evt.files) {
+          if (evt.type === "done" && evt.files && !Array.isArray(evt.files)) {
+            const finalFiles = evt.files;
             updateWorkspace((w) => ({
               ...w,
               projects: w.projects.map((p) =>
@@ -221,7 +247,7 @@ export default function ConsoleApp() {
                   ? applyLiveGenerationToProject(p, threadId, {
                       prompt,
                       summary: evt.summary || "已生成最新源码",
-                      files: evt.files!,
+                      files: finalFiles,
                       model: evt.model || "live-model",
                       latencyMs: evt.latencyMs || 0,
                       totalTokens: evt.tokens?.total || 0,
@@ -303,6 +329,7 @@ export default function ConsoleApp() {
         setGenerating(false);
         setStreamChars(0);
         setStreamText("");
+        setPlanSteps([]);
       }
     },
     [showToast, systemPrompt, updateWorkspace]
@@ -646,6 +673,7 @@ export default function ConsoleApp() {
               elapsedSec={elapsedSec}
               streamChars={streamChars}
               streamText={streamText}
+              planSteps={planSteps}
               onSendPrompt={(prompt) => {
                 if (activeProject.origin === "live") {
                   const curSnap =

@@ -25,6 +25,7 @@ interface AppStudioPaneProps {
   elapsedSec: number;
   streamChars?: number;
   streamText?: string;
+  planSteps?: Array<{ path: string; status: "pending" | "active" | "done" }>;
   onSendPrompt: (prompt: string) => void;
   onRestoreVersion: (version: number) => void;
 }
@@ -61,6 +62,7 @@ export default function AppStudioPane({
   elapsedSec,
   streamChars = 0,
   streamText = "",
+  planSteps = [],
   onSendPrompt,
   onRestoreVersion,
 }: AppStudioPaneProps) {
@@ -352,23 +354,54 @@ export default function AppStudioPane({
           </div>
         </div>
 
-        {/* 流式生成期间：实时展示模型正在吐出的真实源码内容 */}
+        {/* 流式生成期间：显示多文件规划进度 + 实时源码文本 */}
         {generating ? (
           <div className="flex-1 flex flex-col min-h-0 p-4 bg-[#090c11] overflow-hidden">
             <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-white/[0.07] shrink-0">
               <div className="flex items-center gap-2 text-xs text-emerald-300">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>模型实时流式输出中（完成后自动解析独立文件并渲染预览）</span>
+                <span>
+                  {planSteps.length > 0
+                    ? "分阶段逐文件生成中（避免单轮截断）"
+                    : "阶段 1/2：正在规划文件结构..."}
+                </span>
               </div>
               <span className="font-mono text-[11px] text-slate-400">
                 {elapsedSec}s · {streamChars.toLocaleString()} chars
               </span>
             </div>
+
+            {planSteps.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 py-2.5 border-b border-white/[0.06] shrink-0">
+                {planSteps.map((step) => (
+                  <span
+                    key={step.path}
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-[11px] ${
+                      step.status === "done"
+                        ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+                        : step.status === "active"
+                          ? "border-sky-500/40 bg-sky-500/10 text-sky-200"
+                          : "border-white/[0.08] bg-white/[0.02] text-slate-500"
+                    }`}
+                  >
+                    {step.status === "done" ? (
+                      <Check className="h-3 w-3" />
+                    ) : step.status === "active" ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <span className="h-2 w-2 rounded-full bg-slate-600" />
+                    )}
+                    {step.path}
+                  </span>
+                ))}
+              </div>
+            )}
+
             <pre
               ref={streamBoxRef}
               className="flex-1 overflow-auto pt-3 font-mono text-xs leading-relaxed text-slate-300 whitespace-pre-wrap break-words"
             >
-              {streamText || "等待模型返回首个 Token..."}
+              {streamText || "正在生成文件规划..."}
             </pre>
           </div>
         ) : (
