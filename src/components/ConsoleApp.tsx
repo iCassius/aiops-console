@@ -60,6 +60,8 @@ export default function ConsoleApp() {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [streamChars, setStreamChars] = useState(0);
   const [streamText, setStreamText] = useState("");
+  const [streamReasoning, setStreamReasoning] = useState("");
+  const [streamStatus, setStreamStatus] = useState("");
   const [planSteps, setPlanSteps] = useState<
     Array<{ path: string; status: "pending" | "active" | "done" }>
   >([]);
@@ -145,6 +147,8 @@ export default function ConsoleApp() {
       setGenerating(true);
       setStreamChars(0);
       setStreamText("");
+      setStreamReasoning("");
+      setStreamStatus("");
       setPlanSteps([]);
       try {
         const res = await fetch("/api/generate", {
@@ -196,6 +200,14 @@ export default function ConsoleApp() {
             latencyMs?: number;
             tokens?: { total?: number };
           };
+          if (evt.type === "status" && typeof (evt as { message?: string }).message === "string") {
+            setStreamStatus((evt as { message?: string }).message || "");
+            return false;
+          }
+          if (evt.type === "reasoning" && typeof evt.text === "string") {
+            setStreamReasoning((prev) => prev + evt.text);
+            return false;
+          }
           if (evt.type === "plan" && Array.isArray(evt.files)) {
             setPlanSteps(evt.files.map((p) => ({ path: p, status: "pending" })));
             return false;
@@ -329,6 +341,8 @@ export default function ConsoleApp() {
         setGenerating(false);
         setStreamChars(0);
         setStreamText("");
+        setStreamReasoning("");
+        setStreamStatus("");
         setPlanSteps([]);
       }
     },
@@ -673,6 +687,8 @@ export default function ConsoleApp() {
               elapsedSec={elapsedSec}
               streamChars={streamChars}
               streamText={streamText}
+              streamReasoning={streamReasoning}
+              streamStatus={streamStatus}
               planSteps={planSteps}
               onSendPrompt={(prompt) => {
                 if (activeProject.origin === "live") {

@@ -17,7 +17,6 @@ interface PlanResult {
 
 function stripCodeFences(raw: string): string {
   let text = raw.trim();
-  // 剥离模型偶尔包裹的 <file> 标签
   const xmlMatch = text.match(/<file\s+path=["'][^"']+["']\s*>([\s\S]*?)<\/file>/i);
   if (xmlMatch?.[1]) {
     text = xmlMatch[1].trim();
@@ -69,7 +68,6 @@ function parsePlan(raw: string, fallbackPrompt: string): PlanResult {
     if (!items.some((i) => i.path.endsWith(".css"))) {
       items.push({ path: "src/styles.css", purpose: "完整样式、布局与过渡动画" });
     }
-    // 排序：逻辑 .js 文件优先 → .jsx → .css 最后（确保 CSS 精确匹配组件类名）
     items.sort((a, b) => {
       const rank = (p: string) => (p.endsWith(".js") ? 0 : p.endsWith(".jsx") ? 1 : 2);
       return rank(a.path) - rank(b.path);
@@ -83,6 +81,15 @@ function parsePlan(raw: string, fallbackPrompt: string): PlanResult {
   }
 }
 
+interface StreamResult {
+  text: string;
+  reasoning: string;
+  finishReason: string;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
 async function callUpstreamStream(params: {
   endpoint: string;
   headers: Record<string, string>;
@@ -91,15 +98,11 @@ async function callUpstreamStream(params: {
   maxTokens: number;
   temperature: number;
   frequencyPenalty?: number;
+  enableThinking: boolean;
   signal: AbortSignal;
   onDelta?: (delta: string) => void;
-}): Promise<{
-  text: string;
-  finishReason: string;
-  promptTokens: number;
-  completionTokens: number;
-  totalTokens: number;
-}> {
+  onReasoning?: (delta: string) => void;
+}): Promise<StreamResult> {
   const res = await fetch(params.endpoint, {
     method: "POST",
     headers: params.headers,
@@ -111,7 +114,7 @@ async function callUpstreamStream(params: {
         ? { frequency_penalty: params.frequencyPenalty }
         : {}),
       max_tokens: params.maxTokens,
-      chat_template_kwargs: { enable_thinking: false },
+      chat_template_kwargs: { enable_thinking: params.enableThinking },
       stream: true,
       stream_options: { include_usage: true },
       messages: params.messages,
@@ -127,6 +130,7 @@ async function callUpstreamStream(params: {
   const decoder = new TextDecoder();
   let buffer = "";
   let text = "";
+  let reasoning = "";
   let finishReason = "";
   let promptTokens = 0;
   let completionTokens = 0;
@@ -147,7 +151,7 @@ async function callUpstreamStream(params: {
       try {
         const chunk = JSON.parse(payload) as {
           choices?: Array<{
-            delta?: { content?: string };
+            delta?: { content?: string; reasoning_content?: string };
             finish_reason?: string | null;
           }>;
           usage?: {
@@ -158,6 +162,11 @@ async function callUpstreamStream(params: {
         };
         if (chunk.choices?.[0]?.finish_reason) {
           finishReason = chunk.choices[0].finish_reason;
+        }
+        const reasoningDelta = chunk.choices?.[0]?.delta?.reasoning_content;
+        if (reasoningDelta) {
+          reasoning += reasoningDelta;
+          params.onReasoning?.(reasoningDelta);
         }
         const delta = chunk.choices?.[0]?.delta?.content;
         if (delta) {
@@ -175,15 +184,17 @@ async function callUpstreamStream(params: {
     }
   }
 
-  return { text, finishReason, promptTokens, completionTokens, totalTokens };
+  return { text, reasoning, finishReason, promptTokens, completionTokens, totalTokens };
 }
 
 export async function POST(req: NextRequest) {
   const baseUrl = (process.env.LLM_BASE_URL || "").trim().replace(/\/+$/, "");
   const apiKey = (process.env.LLM_API_KEY || "").trim();
   const model = (process.env.LLM_MODEL || "").trim();
-  const timeoutMs = Number(process.env.LLM_TIMEOUT_MS || 210000);
-  const perFileMaxTokens = Number(process.env.LLM_FILE_MAX_TOKENS || 6144);
+  const timeoutMs = Number(process.env.LLM_TIMEOUT_MS || 240000);
+  const codeMaxTokens = Number(process.env.LLM_CODE_MAX_TOKENS || 12288);
+  const cssMaxTokens = Number(process.env.LLM_CSS_MAX_TOKENS || 6144);
+  const planMaxTokens = Number(process.env.LLM_PLAN_MAX_TOKENS || 2048);
 
   if (!baseUrl || !model) {
     return NextResponse.json(
@@ -254,18 +265,24 @@ export async function POST(req: NextRequest) {
 
   const encoder = new TextEncoder();
 
-  // 方案二：分阶段多轮生成（Plan → 逐文件流式生成），彻底杜绝单轮输出过长截断
+  // 分阶段动态思考（Adaptive Thinking）+ 思考超限无感降级 + 正文自动续写（Auto-Continue）
   const stream = new ReadableStream({
     async start(controller) {
       const startedAt = Date.now();
       const abortCtrl = new AbortController();
       const timeoutTimer = setTimeout(() => abortCtrl.abort(), timeoutMs);
       let totalChars = 0;
+      let totalReasoningChars = 0;
       let totalPromptTok = 0;
       let totalCompletionTok = 0;
       let totalTok = 0;
+      let continueCount = 0;
+      let fallbackDirectCount = 0;
+
       let pendingDelta = "";
+      let pendingReasoning = "";
       let lastPushAt = 0;
+      let lastReasoningPushAt = 0;
 
       const send = (obj: Record<string, unknown>) => {
         try {
@@ -279,10 +296,17 @@ export async function POST(req: NextRequest) {
         if (!pendingDelta) return;
         const text = pendingDelta;
         pendingDelta = "";
+        send({ type: "delta", text, chars: totalChars, elapsedMs: Date.now() - startedAt });
+      };
+
+      const flushReasoning = () => {
+        if (!pendingReasoning) return;
+        const text = pendingReasoning;
+        pendingReasoning = "";
         send({
-          type: "delta",
+          type: "reasoning",
           text,
-          chars: totalChars,
+          reasoningChars: totalReasoningChars,
           elapsedMs: Date.now() - startedAt,
         });
       };
@@ -297,14 +321,21 @@ export async function POST(req: NextRequest) {
         }
       };
 
+      const pushReasoning = (chunk: string) => {
+        totalReasoningChars += chunk.length;
+        pendingReasoning += chunk;
+        const now = Date.now();
+        if (now - lastReasoningPushAt >= 160) {
+          lastReasoningPushAt = now;
+          flushReasoning();
+        }
+      };
+
       const heartbeat = setInterval(() => {
+        if (pendingReasoning) flushReasoning();
         if (pendingDelta) flushDelta();
         else {
-          send({
-            type: "progress",
-            chars: totalChars,
-            elapsedMs: Date.now() - startedAt,
-          });
+          send({ type: "progress", chars: totalChars, elapsedMs: Date.now() - startedAt });
         }
       }, 2500);
 
@@ -312,16 +343,18 @@ export async function POST(req: NextRequest) {
         ip,
         ua: (req.headers.get("user-agent") || "").slice(0, 140),
         model,
-        mode: "plan-then-file",
+        mode: "adaptive-thinking-multiturn",
         isIteration,
         isCustomPrompt: Boolean(customSys),
         prompt: prompt.slice(0, 300),
       });
 
-      send({ type: "start", model, mode: "multi-turn", remainingToday: slot.remainingToday });
+      send({ type: "start", model, mode: "adaptive-thinking", remainingToday: slot.remainingToday });
 
       try {
-        // ========== 阶段 1：规划文件清单 ==========
+        // ========== 阶段 1：Plan 规划（开启思考，把结构与几何关系先想清楚） ==========
+        send({ type: "status", message: "阶段 1/2：开启思考规划文件结构..." });
+
         const planSys = `你是前端架构师。只输出合法 JSON，不要 Markdown 代码块或任何解释。
 格式：
 {"summary":"一句话说明本次创建或修改内容","files":[{"path":"src/App.jsx","purpose":"职责"},{"path":"src/styles.css","purpose":"职责"}]}
@@ -341,17 +374,19 @@ export async function POST(req: NextRequest) {
             { role: "system", content: planSys },
             { role: "user", content: planUser },
           ],
-          maxTokens: 600,
-          temperature: 0.1,
+          maxTokens: planMaxTokens,
+          temperature: 0.2,
+          enableThinking: true,
           signal: abortCtrl.signal,
+          onReasoning: pushReasoning,
         });
+        flushReasoning();
 
         totalPromptTok += planRes.promptTokens;
         totalCompletionTok += planRes.completionTokens;
         totalTok += planRes.totalTokens;
 
         const plan = parsePlan(planRes.text, prompt);
-        // 迭代模式下先继承现有文件，只覆盖本轮计划修改的文件
         const generatedFiles: Record<string, string> = isIteration
           ? { ...existingFilesMap }
           : {};
@@ -362,14 +397,25 @@ export async function POST(req: NextRequest) {
           files: plan.files.map((f) => f.path),
         });
 
-        // ========== 阶段 2：逐文件独立流式生成 ==========
+        // ========== 阶段 2：逐文件生成（逻辑/组件开启思考，纯 CSS 关闭思考加速） ==========
         for (let idx = 0; idx < plan.files.length; idx++) {
           const target = plan.files[idx];
+          const isCss = target.path.endsWith(".css");
+          const useThinking = !isCss;
+          const fileMaxTokens = isCss ? cssMaxTokens : codeMaxTokens;
+
           send({
             type: "file_start",
             path: target.path,
             index: idx,
             total: plan.files.length,
+            thinking: useThinking,
+          });
+          send({
+            type: "status",
+            message: useThinking
+              ? `正在思考并编写 ${target.path}...`
+              : `正在快速生成 ${target.path}...`,
           });
           pushText(`\n\n// ===== [${idx + 1}/${plan.files.length}] ${target.path} =====\n`);
 
@@ -396,46 +442,119 @@ ${contextBlocks ? `\n相关文件上下文（请严格保持导出函数名、im
 
 请现在直接输出 \`${target.path}\` 的完整纯代码：`;
 
-          const fileRes = await callUpstreamStream({
+          const baseMessages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
+            { role: "system", content: fileSystemPrompt },
+            { role: "user", content: fileUserPrompt },
+          ];
+
+          let fileRes = await callUpstreamStream({
             endpoint,
             headers,
             model,
-            messages: [
-              { role: "system", content: fileSystemPrompt },
-              { role: "user", content: fileUserPrompt },
-            ],
-            maxTokens: perFileMaxTokens,
-            temperature: 0.3,
-            frequencyPenalty: 0.15,
+            messages: baseMessages,
+            maxTokens: fileMaxTokens,
+            temperature: useThinking ? 0.25 : 0.2,
+            frequencyPenalty: 0.12,
+            enableThinking: useThinking,
             signal: abortCtrl.signal,
+            onReasoning: useThinking ? pushReasoning : undefined,
             onDelta: pushText,
           });
+          flushReasoning();
           flushDelta();
 
           totalPromptTok += fileRes.promptTokens;
           totalCompletionTok += fileRes.completionTokens;
           totalTok += fileRes.totalTokens;
 
-          const cleanCode = stripCodeFences(fileRes.text);
+          // 保险 1：如果思考烧光了预算且正文为空/极短，自动携带思考要点降级直出 1 次
+          if (
+            useThinking &&
+            fileRes.finishReason === "length" &&
+            fileRes.text.trim().length < 80
+          ) {
+            fallbackDirectCount += 1;
+            send({
+              type: "status",
+              message: `${target.path} 思考超限，已自动切换直出模式生成代码...`,
+            });
+            const thoughtHint = fileRes.reasoning.slice(-1800).trim();
+            fileRes = await callUpstreamStream({
+              endpoint,
+              headers,
+              model,
+              messages: [
+                { role: "system", content: fileSystemPrompt },
+                {
+                  role: "user",
+                  content: thoughtHint
+                    ? `${fileUserPrompt}\n\n参考你刚才的思考要点（直接写代码，不要再展开分析）：\n${thoughtHint}`
+                    : fileUserPrompt,
+                },
+              ],
+              maxTokens: codeMaxTokens,
+              temperature: 0.25,
+              frequencyPenalty: 0.15,
+              enableThinking: false,
+              signal: abortCtrl.signal,
+              onDelta: pushText,
+            });
+            flushDelta();
+            totalPromptTok += fileRes.promptTokens;
+            totalCompletionTok += fileRes.completionTokens;
+            totalTok += fileRes.totalTokens;
+          }
+
+          // 保险 2：如果正文代码写了一半被截断，自动续写最多 2 次并无感拼接
+          let accumulated = fileRes.text;
+          let lastFinish = fileRes.finishReason;
+          let rounds = 0;
+          while (lastFinish === "length" && accumulated.trim().length >= 80 && rounds < 2) {
+            rounds += 1;
+            continueCount += 1;
+            send({
+              type: "status",
+              message: `${target.path} 正在自动续写第 ${rounds}/2 轮...`,
+            });
+            const contRes = await callUpstreamStream({
+              endpoint,
+              headers,
+              model,
+              messages: [
+                { role: "system", content: fileSystemPrompt },
+                { role: "user", content: fileUserPrompt },
+                { role: "assistant", content: accumulated },
+                {
+                  role: "user",
+                  content:
+                    "上一段代码被截断了。请严格从中断处继续输出剩余代码，不要重复任何已输出内容，也不要输出解释或围栏，直到文件完整收尾。",
+                },
+              ],
+              maxTokens: cssMaxTokens,
+              temperature: 0.2,
+              frequencyPenalty: 0.15,
+              enableThinking: false,
+              signal: abortCtrl.signal,
+              onDelta: pushText,
+            });
+            flushDelta();
+            totalPromptTok += contRes.promptTokens;
+            totalCompletionTok += contRes.completionTokens;
+            totalTok += contRes.totalTokens;
+            accumulated += contRes.text;
+            lastFinish = contRes.finishReason;
+          }
+
+          const cleanCode = stripCodeFences(accumulated);
           if (!cleanCode) {
             throw new Error(`文件 ${target.path} 生成为空，请重试。`);
           }
-          if (fileRes.finishReason === "length") {
-            appendServerAudit("generate_error", {
-              ip,
-              latencyMs: Date.now() - startedAt,
-              reason: "file_truncated",
-              file: target.path,
-            });
-            throw new Error(`文件 ${target.path} 输出达到长度上限被截断，请重试或简化描述。`);
+          if (lastFinish === "length") {
+            throw new Error(`文件 ${target.path} 经自动续写后仍未完整闭合，请重试或简化描述。`);
           }
 
           generatedFiles[target.path] = cleanCode;
-          send({
-            type: "file_done",
-            path: target.path,
-            chars: cleanCode.length,
-          });
+          send({ type: "file_done", path: target.path, chars: cleanCode.length });
         }
 
         const latencyMs = Date.now() - startedAt;
@@ -450,9 +569,12 @@ ${contextBlocks ? `\n相关文件上下文（请严格保持导出函数名、im
         appendServerAudit("generate_done", {
           ip,
           model,
-          mode: "plan-then-file",
+          mode: "adaptive-thinking-multiturn",
           latencyMs,
-          tokens: totalTok || Math.ceil(totalChars / 3.5),
+          tokens: totalTok || Math.ceil((totalChars + totalReasoningChars) / 3.5),
+          reasoningChars: totalReasoningChars,
+          fallbackDirectCount,
+          continueCount,
           files: finalKeys,
           summary: plan.summary,
         });
@@ -468,11 +590,12 @@ ${contextBlocks ? `\n相关文件上下文（请严格保持导出函数名、im
           tokens: {
             prompt: totalPromptTok,
             completion: totalCompletionTok,
-            total: totalTok || Math.ceil(totalChars / 3.5),
+            total: totalTok || Math.ceil((totalChars + totalReasoningChars) / 3.5),
           },
           remainingToday: slot.remainingToday,
         });
       } catch (err) {
+        flushReasoning();
         flushDelta();
         const latencyMs = Date.now() - startedAt;
         const isAbort = err instanceof Error && err.name === "AbortError";
@@ -485,15 +608,12 @@ ${contextBlocks ? `\n相关文件上下文（请严格保持导出函数名、im
         appendServerAudit("generate_error", {
           ip,
           latencyMs,
+          fallbackDirectCount,
+          continueCount,
           reason: msg.slice(0, 200),
         });
 
-        send({
-          type: "error",
-          ok: false,
-          error: msg,
-          latencyMs,
-        });
+        send({ type: "error", ok: false, error: msg, latencyMs });
       } finally {
         clearInterval(heartbeat);
         clearTimeout(timeoutTimer);

@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
+  ChevronRight,
   Code2,
   Copy,
   Eye,
@@ -25,6 +27,8 @@ interface AppStudioPaneProps {
   elapsedSec: number;
   streamChars?: number;
   streamText?: string;
+  streamReasoning?: string;
+  streamStatus?: string;
   planSteps?: Array<{ path: string; status: "pending" | "active" | "done" }>;
   onSendPrompt: (prompt: string) => void;
   onRestoreVersion: (version: number) => void;
@@ -62,6 +66,8 @@ export default function AppStudioPane({
   elapsedSec,
   streamChars = 0,
   streamText = "",
+  streamReasoning = "",
+  streamStatus = "",
   planSteps = [],
   onSendPrompt,
   onRestoreVersion,
@@ -73,8 +79,10 @@ export default function AppStudioPane({
   const [copied, setCopied] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [previewErr, setPreviewErr] = useState<string | null>(null);
+  const [showReasoning, setShowReasoning] = useState(true);
   const endRef = useRef<HTMLDivElement>(null);
   const streamBoxRef = useRef<HTMLPreElement>(null);
+  const reasoningRef = useRef<HTMLPreElement>(null);
 
   const snapshots = project.snapshots || [];
   const currentVersion = project.currentVersion || 0;
@@ -136,6 +144,12 @@ export default function AppStudioPane({
       streamBoxRef.current.scrollTop = streamBoxRef.current.scrollHeight;
     }
   }, [streamText]);
+
+  useEffect(() => {
+    if (reasoningRef.current) {
+      reasoningRef.current.scrollTop = reasoningRef.current.scrollHeight;
+    }
+  }, [streamReasoning]);
 
   const quickChips = useMemo(() => {
     if (isLive) {
@@ -354,16 +368,17 @@ export default function AppStudioPane({
           </div>
         </div>
 
-        {/* 流式生成期间：显示多文件规划进度 + 实时源码文本 */}
+        {/* 流式生成期间：显示动态思考过程（可折叠）+ 多文件规划进度 + 实时源码文本 */}
         {generating ? (
-          <div className="flex-1 flex flex-col min-h-0 p-4 bg-[#090c11] overflow-hidden">
+          <div className="flex-1 flex flex-col min-h-0 p-4 bg-[#090c11] overflow-hidden gap-2.5">
             <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-white/[0.07] shrink-0">
               <div className="flex items-center gap-2 text-xs text-emerald-300">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 <span>
-                  {planSteps.length > 0
-                    ? "分阶段逐文件生成中（避免单轮截断）"
-                    : "阶段 1/2：正在规划文件结构..."}
+                  {streamStatus ||
+                    (planSteps.length > 0
+                      ? "分阶段逐文件生成中..."
+                      : "阶段 1/2：正在思考并规划文件结构...")}
                 </span>
               </div>
               <span className="font-mono text-[11px] text-slate-400">
@@ -372,7 +387,7 @@ export default function AppStudioPane({
             </div>
 
             {planSteps.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 py-2.5 border-b border-white/[0.06] shrink-0">
+              <div className="flex flex-wrap items-center gap-2 pb-2 border-b border-white/[0.06] shrink-0">
                 {planSteps.map((step) => (
                   <span
                     key={step.path}
@@ -397,11 +412,40 @@ export default function AppStudioPane({
               </div>
             )}
 
+            {streamReasoning && (
+              <div className="rounded-lg border border-white/[0.07] bg-[#0e121a] overflow-hidden shrink-0">
+                <button
+                  onClick={() => setShowReasoning((v) => !v)}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-[11px] text-slate-400 hover:text-slate-200 cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    {showReasoning ? (
+                      <ChevronDown className="h-3 w-3" />
+                    ) : (
+                      <ChevronRight className="h-3 w-3" />
+                    )}
+                    思考过程（{streamReasoning.length.toLocaleString()} chars）
+                  </span>
+                  <span className="font-mono text-[10px] text-slate-500">
+                    {showReasoning ? "收起" : "展开"}
+                  </span>
+                </button>
+                {showReasoning && (
+                  <pre
+                    ref={reasoningRef}
+                    className="max-h-40 overflow-auto px-3 pb-2.5 font-mono text-[11px] leading-relaxed text-slate-500 whitespace-pre-wrap break-words border-t border-white/[0.05] pt-2"
+                  >
+                    {streamReasoning}
+                  </pre>
+                )}
+              </div>
+            )}
+
             <pre
               ref={streamBoxRef}
-              className="flex-1 overflow-auto pt-3 font-mono text-xs leading-relaxed text-slate-300 whitespace-pre-wrap break-words"
+              className="flex-1 overflow-auto font-mono text-xs leading-relaxed text-slate-300 whitespace-pre-wrap break-words"
             >
-              {streamText || "正在生成文件规划..."}
+              {streamText || "等待模型完成推理并输出代码..."}
             </pre>
           </div>
         ) : (
